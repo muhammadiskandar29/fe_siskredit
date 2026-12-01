@@ -91,7 +91,7 @@ export const SmartLabPage: React.FC<Props> = ({ onBackToOperational }) => {
   const [simSaldoSimpanan, setSimSaldoSimpanan] = useState<number>(6000000);
   const [simMasaKerja, setSimMasaKerja] = useState<number>(7);
   const [simStatusPegawai, setSimStatusPegawai] = useState<'TETAP' | 'KONTRAK'>('TETAP');
-  const [simRiwayat, setSimRiwayat] = useState<'sangat_lancar' | 'tepat_waktu' | 'kurang_lancar'>('sangat_lancar');
+  const [simRiwayat, setSimRiwayat] = useState<'sangat_lancar' | 'tepat_waktu' | 'penyesuaian_tenor' | 'kurang_lancar'>('sangat_lancar');
 
   const [simScores, setSimScores] = useState<Record<string, number>>({
     C1: 100,
@@ -2542,7 +2542,7 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                           <span>Kriteria C1: Kapasitas Finansial (Slip Gaji)</span>
                         </span>
                         <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          Skor C1: {calc.c1} ({rasio >= 50 ? '≥50%' : rasio >= 40 ? '40-49%' : '<40%'})
+                          Skor C1: {calc.c1} ({rasio >= 60 ? '≥60%' : rasio >= 50 ? '50–59%' : rasio >= 40 ? '40–49%' : '<40% Gugur'})
                         </span>
                       </div>
 
@@ -2602,7 +2602,7 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                           <span>Kriteria C2: Saldo Simpanan (Wajib &amp; Pokok)</span>
                         </span>
                         <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          Skor C2: {calc.c2} ({simSaldoSimpanan > 5000000 ? '> Rp 5 Jt' : simSaldoSimpanan >= 1000000 ? 'Rp 1-5 Jt' : '< Rp 1 Jt'})
+                          Skor C2: {calc.c2} ({simSaldoSimpanan > 5000000 ? '> Rp 5 Jt' : simSaldoSimpanan >= 3000000 ? 'Rp 3–5 Jt' : simSaldoSimpanan >= 1000000 ? 'Rp 1–2,99 Jt' : '< Rp 1 Jt'})
                         </span>
                       </div>
                       <div>
@@ -2631,7 +2631,7 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                           <span>Kriteria C3: Masa Kerja &amp; Status Kepegawaian</span>
                         </span>
                         <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          Skor C3: {calc.c3} ({simStatusPegawai === 'TETAP' ? (simMasaKerja > 5 ? 'Tetap >5 Thn' : 'Tetap ≤5 Thn') : 'Kontrak'})
+                          Skor C3: {calc.c3} ({simStatusPegawai === 'TETAP' ? (simMasaKerja > 5 ? 'Tetap >5 Thn' : 'Tetap ≤5 Thn') : (simMasaKerja >= 2 ? 'Kontrak ≥2 Thn' : 'Kontrak <2 Thn')})
                         </span>
                       </div>
 
@@ -2692,9 +2692,10 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                         }}
                         className="w-full p-2 rounded-lg border border-slate-300 font-medium text-slate-900"
                       >
-                        <option value="sangat_lancar">Sangat Lancar / Anggota Baru (Kolektibilitas 1) — Skor 100</option>
-                        <option value="tepat_waktu">Pernah Pinjam &amp; Lunas Tepat Waktu — Skor 75</option>
-                        <option value="kurang_lancar">Pernah Ada Keterlambatan / Restrukturisasi — Skor 25</option>
+                        <option value="sangat_lancar">Sangat Lancar / Belum Pernah Meminjam — Skor 100</option>
+                        <option value="tepat_waktu">Pernah Meminjam &amp; Lunas Tepat Waktu — Skor 75</option>
+                        <option value="penyesuaian_tenor">Pernah Mengajukan Penyesuaian Tenor — Skor 50</option>
+                        <option value="kurang_lancar">Riwayat Pembayaran Kurang Lancar — Skor 25</option>
                       </select>
                     </div>
 

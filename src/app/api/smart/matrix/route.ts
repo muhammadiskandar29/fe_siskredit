@@ -34,16 +34,36 @@ export async function GET(req: NextRequest) {
       }));
     }
 
+    const normalizedEvaluations = evaluations.map((ev: any) => ({
+      ...ev,
+      loan_application: ev.loanApplication || ev.loan_application || null,
+      candidate_name: ev.candidate_name || ev.loanApplication?.user?.name || ev.loan_application?.user?.name || null,
+      candidate_nik: ev.candidate_nik || ev.loanApplication?.user?.nik || ev.loan_application?.user?.nik || null,
+      candidate_unit: ev.candidate_unit || ev.loanApplication?.user?.unit_kerja || ev.loan_application?.user?.unit_kerja || null,
+      candidate_plafon: ev.candidate_plafon ?? ev.loanApplication?.nominal_pengajuan ?? ev.loan_application?.nominal_pengajuan ?? 0,
+    }));
+
+    const isHighlyRecommended = (e: any) =>
+      e.recommendation ? e.recommendation.includes('Sangat Layak') : e.val_c1 > 25 && e.final_score >= 80.0;
+    const isConditional = (e: any) =>
+      e.recommendation ? e.recommendation.includes('Penyesuaian') : e.val_c1 > 25 && e.final_score >= 60.0 && e.final_score < 80.0;
+
+    const highlyCount = normalizedEvaluations.filter(isHighlyRecommended).length;
+    const conditionalCount = normalizedEvaluations.filter(isConditional).length;
+    const notRecommendedCount = normalizedEvaluations.length - highlyCount - conditionalCount;
+
     return NextResponse.json({
       success: true,
       data: {
         criteria,
-        evaluations,
+        evaluations: normalizedEvaluations,
         summary: {
-          total_applicants: evaluations.length,
-          highly_recommended: evaluations.filter((e: any) => e.final_score >= 75.0).length,
-          conditional: evaluations.filter((e: any) => e.final_score >= 50.0 && e.final_score < 75.0).length,
-          not_recommended: evaluations.filter((e: any) => e.final_score < 50.0).length,
+          total_applicants: normalizedEvaluations.length,
+          operational_count: normalizedEvaluations.filter((e: any) => !e.is_manual_simulation).length,
+          simulation_count: normalizedEvaluations.filter((e: any) => e.is_manual_simulation).length,
+          highly_recommended: highlyCount,
+          conditional: conditionalCount,
+          not_recommended: notRecommendedCount,
         },
       },
     });

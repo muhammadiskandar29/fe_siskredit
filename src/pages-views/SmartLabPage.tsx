@@ -165,30 +165,36 @@ export const SmartLabPage: React.FC<Props> = ({ onBackToOperational }) => {
     const sisa = Math.max(0, gaji - pot);
     const rasio = gaji > 0 ? (sisa / gaji) * 100 : 0;
 
-    // C1: Sisa THP
+    // C1: Sisa THP (Sesuai Bab 3 Skripsi: >=60% -> 100, 50-59% -> 75, 40-49% -> 50, <40% -> 25)
     let c1 = 25;
-    if (rasio >= 50) c1 = 100;
-    else if (rasio >= 40) c1 = 75;
+    if (rasio >= 60) c1 = 100;
+    else if (rasio >= 50) c1 = 75;
+    else if (rasio >= 40) c1 = 50;
 
-    // C2: Simpanan Koperasi
+    // C2: Simpanan Wajib (>5 Jt -> 100, 3-5 Jt -> 75, 1-2.99 Jt -> 50, <1 Jt -> 25)
     let c2 = 25;
     if (simp > 5000000) c2 = 100;
-    else if (simp >= 1000000) c2 = 75;
+    else if (simp >= 3000000) c2 = 75;
+    else if (simp >= 1000000) c2 = 50;
 
-    // C3: Masa Kerja & Status Kepegawaian
+    // C3: Masa Kerja & Status Kepegawaian (Tetap >5 -> 100, Tetap <=5 -> 75, Kontrak >=2 -> 50, Kontrak <2 -> 25)
     let c3 = 25;
     if (status === 'TETAP') {
       c3 = masa > 5 ? 100 : 75;
+    } else if (masa >= 2) {
+      c3 = 50;
     }
 
-    // C4: Riwayat Angsuran / Kolektibilitas
+    // C4: Riwayat Pinjaman Sebelumnya
     let c4 = 25;
     if (riwayat === 'sangat_lancar') c4 = 100;
     else if (riwayat === 'tepat_waktu') c4 = 75;
+    else if (riwayat === 'penyesuaian_tenor') c4 = 50;
 
-    // C5: Plafon Pinjaman (Cost)
-    let c5 = 25;
-    if (plafon <= 10000000) c5 = 100;
+    // C5: Jumlah Pengajuan Pinjaman (Cost: <=5 Jt -> 25, 5-10 Jt -> 50, 10-15 Jt -> 75, >15 Jt -> 100)
+    let c5 = 100;
+    if (plafon <= 5000000) c5 = 25;
+    else if (plafon <= 10000000) c5 = 50;
     else if (plafon <= 15000000) c5 = 75;
 
     return { c1, c2, c3, c4, c5, sisa, rasio };
@@ -1751,10 +1757,10 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                                 </td>
                                 <td className="py-2.5 px-3">
                                   <span className={`px-2.5 py-1 rounded text-[11px] font-semibold border ${
-                                    ev.final_score >= 75 
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
-                                      : ev.final_score >= 50 
-                                      ? 'bg-amber-50 text-amber-800 border-amber-200' 
+                                    ev.recommendation?.includes('Sangat Layak')
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : ev.recommendation?.includes('Penyesuaian')
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
                                       : 'bg-rose-50 text-rose-800 border-rose-200'
                                   }`}>
                                     {ev.recommendation}
@@ -1827,10 +1833,10 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                               </td>
                               <td className="py-3 px-4 font-sans">
                                 <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
-                                  ev.final_score >= 75 
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
-                                    : ev.final_score >= 50 
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200' 
+                                  ev.recommendation?.includes('Sangat Layak')
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : ev.recommendation?.includes('Penyesuaian')
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
                                     : 'bg-rose-50 text-rose-800 border-rose-200'
                                 }`}>
                                   {ev.recommendation}
@@ -1902,7 +1908,7 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                       <div className="p-3.5 rounded-xl bg-white border border-slate-200">
                         <span className="text-[10px] text-slate-400 font-semibold uppercase block">Keputusan SPK</span>
                         <span className="font-bold text-slate-900 text-xs block mt-1">{activeManualEval?.recommendation}</span>
-                        <span className="text-[10px] text-slate-500">Ambang Batas &ge; 75.00</span>
+                        <span className="text-[10px] text-slate-500">Ambang Batas &ge; 80.00 (THP &ge; 40%)</span>
                       </div>
                     </div>
 
@@ -2033,15 +2039,15 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-3.5 h-3.5 rounded bg-rose-500"></span>
-                    <span className="text-slate-700">Tidak Layak (&lt; 50)</span>
+                    <span className="text-slate-700">Tidak Layak (&lt; 60 / THP &lt; 40%)</span>
                   </div>
                 </div>
 
                 {/* Vertical Bars */}
                 <div className="h-64 flex items-end justify-around gap-4 pt-8 pb-2 border-b border-slate-300">
-                  {evaluations.map((ev) => {
+                  {evaluations.slice(0, 20).map((ev) => {
                     const heightPercent = Math.min(100, Math.max(10, ev.final_score));
-                    const barColor = ev.final_score >= 75 ? 'bg-emerald-600' : ev.final_score >= 50 ? 'bg-amber-500' : 'bg-rose-500';
+                    const barColor = ev.recommendation?.includes('Sangat Layak') ? 'bg-emerald-600' : ev.recommendation?.includes('Penyesuaian') ? 'bg-amber-500' : 'bg-rose-500';
 
                     return (
                       <div key={ev.id} className="flex-1 flex flex-col items-center gap-2 h-full justify-end max-w-[80px]">
@@ -2060,7 +2066,7 @@ Total Bobot: ${(w1 + w2 + w3 + w4 + w5).toFixed(2)} = 1.00 (100%)
 
                 {/* X-Axis Labels */}
                 <div className="flex items-start justify-around gap-4 text-center">
-                  {evaluations.map((ev) => (
+                  {evaluations.slice(0, 20).map((ev) => (
                     <div key={ev.id} className="flex-1 max-w-[80px]">
                       <span className="font-bold text-xs font-mono text-slate-900 block">{ev.alternative_code}</span>
                       <span className="text-[10px] text-slate-500 truncate block" title={getCandidateName(ev)}>

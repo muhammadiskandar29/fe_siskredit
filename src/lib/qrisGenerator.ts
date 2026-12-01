@@ -1,15 +1,58 @@
 /**
- * QRIS Dinamis Helper - Standar EMVCo Bank Indonesia
- * Menghasilkan string QRIS Dinamis dengan Tag 54 (Nominal Pas + 3 Digit Unik)
+ * QRIS Dinamis Converter - Standar EMVCo Bank Indonesia
+ * Mengonversi QRIS Statis resmi Koperasi (BB070 KOPKAR DAMAIALAZHAR)
+ * menjadi QRIS Dinamis dengan menyisipkan Tag 54 (Nominal Pas + 3 Digit Kode Unik)
+ * dan menghitung ulang checksum CRC16-CCITT.
  */
+
+export const STATIC_QRIS_KOPKAR_ALAZHAR =
+  '00020101021126620013ID.FINPAY.WWW01189360077732212050100212FM22120500100303UME51440014ID.CO.QRIS.WWW0215ID10210685784470303UME5204970153033605802ID5925BB070 KOPKAR DAMAIALAZHAR6007TANGSEL61051532162070703A0163045350';
+
+export const QRIS_MERCHANT_INFO = {
+  merchantName: 'BB070 KOPKAR DAMAIALAZHAR',
+  nmid: 'ID1021068578447',
+  city: 'TANGSEL',
+  terminal: 'A01',
+};
+
+export interface BankAccountInfo {
+  id: string;
+  bankName: string;
+  shortName: string;
+  accountNumberFormatted: string;
+  accountNumberRaw: string;
+  accountHolder: string;
+  accentColor: string;
+}
+
+export const COOP_BANK_ACCOUNTS: BankAccountInfo[] = [
+  {
+    id: 'bsi',
+    bankName: 'Bank Syariah Indonesia (BSI)',
+    shortName: 'BSI',
+    accountNumberFormatted: '777-8800-173',
+    accountNumberRaw: '7778800173',
+    accountHolder: 'KOPKAR PERGURUAN AL AZHAR BSD',
+    accentColor: 'teal',
+  },
+  {
+    id: 'muamalat',
+    bankName: 'Bank Muamalat',
+    shortName: 'Muamalat',
+    accountNumberFormatted: '391-000-3838',
+    accountNumberRaw: '3910003838',
+    accountHolder: 'KOPERASI KARYAWAN PERGURUAN AL AZHAR BSD',
+    accentColor: 'purple',
+  },
+];
 
 function formatEmvTag(tag: string, value: string): string {
   const len = String(value.length).padStart(2, '0');
   return `${tag}${len}${value}`;
 }
 
-// CRC16-CCITT calculation for EMVCo
-function calculateCRC16(str: string): string {
+// CRC16-CCITT (0x1021, init 0xFFFF) sesuai standar EMVCo QRIS Bank Indonesia
+export function calculateCRC16(str: string): string {
   let crc = 0xffff;
   for (let i = 0; i < str.length; i++) {
     const c = str.charCodeAt(i);
@@ -29,8 +72,8 @@ export interface DynamicQRISParams {
   nominal: number;
   kodeUnik?: number;
   invoiceNumber?: string;
+  staticQris?: string;
   merchantName?: string;
-  merchantCity?: string;
   nmid?: string;
 }
 
@@ -38,52 +81,47 @@ export function generateDynamicQRIS(params: DynamicQRISParams): {
   rawString: string;
   totalBayar: number;
   qrImageUrl: string;
+  merchantName: string;
+  nmid: string;
 } {
   const kode = params.kodeUnik ?? 0;
   const total = Math.round(params.nominal) + kode;
-  const merchantName = (params.merchantName || 'KOPKAR AL-AZHAR BSD').toUpperCase().slice(0, 25);
-  const merchantCity = (params.merchantCity || 'TANGERANG SELATAN').toUpperCase().slice(0, 15);
-  const nmid = params.nmid || 'ID1020261109001';
-  const invoice = params.invoiceNumber || `INV-${Date.now().toString().slice(-6)}`;
+  const baseStatic = (params.staticQris || STATIC_QRIS_KOPKAR_ALAZHAR).trim();
 
-  // Tag 26: Merchant Info (National QRIS)
-  const sub00 = formatEmvTag('00', 'ID.CO.QRIS.WWW');
-  const sub01 = formatEmvTag('01', nmid);
-  const tag26 = formatEmvTag('26', `${sub00}${sub01}`);
+  // 1. Buang 4 digit checksum CRC16 lama di akhir payload
+  let payloadWithoutCrc = baseStatic.slice(0, -4);
 
-  // Tag 54: Transaction Amount (Dynamic)
-  const tag54 = formatEmvTag('54', String(total));
+  // 2. Ubah Point of Initiation Method: 010211 (Statis) -> 010212 (Dinamis)
+  payloadWithoutCrc = payloadWithoutCrc.replace('010211', '010212');
 
-  // Tag 62: Additional Data (Invoice & Terminal)
-  const sub01_inv = formatEmvTag('01', invoice.slice(0, 15));
-  const tag62 = formatEmvTag('62', sub01_inv);
+  // 3. Sisipkan Tag 54 (Transaction Amount) tepat sebelum Tag 58 (5802ID)
+  const amountTag54 = formatEmvTag('54', String(total));
+  if (payloadWithoutCrc.includes('5802ID')) {
+    payloadWithoutCrc = payloadWithoutCrc.replace('5802ID', `${amountTag54}5802ID`);
+  } else {
+    // Fallback jika format berbeda: sisipkan sebelum header CRC 6304
+    const crcHeaderIdx = payloadWithoutCrc.lastIndexOf('6304');
+    if (crcHeaderIdx !== -1) {
+      payloadWithoutCrc =
+        payloadWithoutCrc.slice(0, crcHeaderIdx) +
+        amountTag54 +
+        payloadWithoutCrc.slice(crcHeaderIdx);
+    }
+  }
 
-  let rawWithoutCrc = [
-    formatEmvTag('00', '01'), // Payload Format Indicator
-    formatEmvTag('01', '12'), // 12 = Dynamic QR (Nominal terkunci)
-    tag26,
-    formatEmvTag('52', '6012'), // MCC: Koperasi / Lembaga Keuangan
-    formatEmvTag('53', '360'),  // IDR
-    tag54,                      // Amount
-    formatEmvTag('58', 'ID'),   // Country
-    formatEmvTag('59', merchantName),
-    formatEmvTag('60', merchantCity),
-    formatEmvTag('61', '15322'),
-    tag62,
-    '6304' // Tag 63 Header
-  ].join('');
+  // 4. Hitung ulang checksum CRC16-CCITT
+  const newCrc = calculateCRC16(payloadWithoutCrc);
+  const rawString = `${payloadWithoutCrc}${newCrc}`;
 
-  const crc = calculateCRC16(rawWithoutCrc);
-  const rawString = `${rawWithoutCrc}${crc}`;
-
-  // Generate QR image via SVG Data URI / QuickChart
+  // 5. Render QR code image (high contrast, scannable via m-banking / e-wallet)
   const encodedData = encodeURIComponent(rawString);
-  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=${encodedData}&margin=10`;
+  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&ecc=M&data=${encodedData}&margin=12`;
 
   return {
     rawString,
     totalBayar: total,
     qrImageUrl,
+    merchantName: params.merchantName || QRIS_MERCHANT_INFO.merchantName,
+    nmid: params.nmid || QRIS_MERCHANT_INFO.nmid,
   };
 }
-

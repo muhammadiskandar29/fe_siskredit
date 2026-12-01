@@ -2,6 +2,26 @@ import { prisma } from './prisma';
 
 export class SmartEngineService {
   /**
+   * Classify credit eligibility strictly per approved thesis Bab 3 & White Box Modul 1:
+   * 1. Hard constraint: val_c1 <= 25 (Sisa THP < 40%) -> Tidak Layak (Gugur THP < 40%)
+   * 2. final_score >= 80.0 -> Sangat Layak (Disetujui Penuh)
+   * 3. final_score >= 60.0 -> Layak dengan Penyesuaian
+   * 4. final_score < 60.0  -> Tidak Layak (Ditolak)
+   */
+  static classifyRecommendation(valC1: number, finalScore: number): string {
+    if (valC1 <= 25.0) {
+      return 'Tidak Layak (Gugur THP < 40%)';
+    }
+    if (finalScore >= 80.0) {
+      return 'Sangat Layak (Disetujui Penuh)';
+    }
+    if (finalScore >= 60.0) {
+      return 'Layak dengan Penyesuaian';
+    }
+    return 'Tidak Layak (Ditolak)';
+  }
+
+  /**
    * Compute SMART utility u(a_i)
    */
   static computeUtility(
@@ -135,17 +155,13 @@ export class SmartEngineService {
         100
     ) / 100;
 
-    let recommendation = 'Tidak Layak (Ditolak)';
-    if (finalScore >= 75.0) {
-      recommendation = 'Sangat Layak (Disetujui Penuh)';
-    } else if (finalScore >= 50.0) {
-      recommendation = 'Layak dengan Penyesuaian';
-    }
+    const recommendation = this.classifyRecommendation(v1, finalScore);
 
     const evalRecord = await prisma.smartEvaluation.upsert({
       where: { loan_application_id: applicationId },
       update: {
         alternative_code: altCode,
+        is_manual_simulation: false,
         val_c1: v1,
         val_c2: v2,
         val_c3: v3,
@@ -163,6 +179,7 @@ export class SmartEngineService {
       create: {
         loan_application_id: applicationId,
         alternative_code: altCode,
+        is_manual_simulation: false,
         val_c1: v1,
         val_c2: v2,
         val_c3: v3,
@@ -222,12 +239,7 @@ export class SmartEngineService {
           100
       ) / 100;
 
-      let recommendation = 'Tidak Layak (Ditolak)';
-      if (finalScore >= 75.0) {
-        recommendation = 'Sangat Layak (Disetujui Penuh)';
-      } else if (finalScore >= 50.0) {
-        recommendation = 'Layak dengan Penyesuaian';
-      }
+      const recommendation = this.classifyRecommendation(evalItem.val_c1, finalScore);
 
       await prisma.smartEvaluation.update({
         where: { id: evalItem.id },
@@ -287,12 +299,7 @@ export class SmartEngineService {
 
     const finalScore = Math.round(((w1 * u1) + (w2 * u2) + (w3 * u3) + (w4 * u4) + (w5 * u5)) * 100) / 100;
 
-    let recommendation = 'Tidak Layak (Ditolak)';
-    if (finalScore >= 75.0) {
-      recommendation = 'Sangat Layak (Disetujui Penuh)';
-    } else if (finalScore >= 50.0) {
-      recommendation = 'Layak dengan Penyesuaian';
-    }
+    const recommendation = this.classifyRecommendation(v1, finalScore);
 
     let record;
     if (data.id) {
@@ -395,12 +402,7 @@ export class SmartEngineService {
 
       const finalScore = Math.round(((w1 * u1) + (w2 * u2) + (w3 * u3) + (w4 * u4) + (w5 * u5)) * 100) / 100;
 
-      let recommendation = 'Tidak Layak (Ditolak)';
-      if (finalScore >= 75.0) {
-        recommendation = 'Sangat Layak (Disetujui Penuh)';
-      } else if (finalScore >= 50.0) {
-        recommendation = 'Layak dengan Penyesuaian';
-      }
+      const recommendation = this.classifyRecommendation(v1, finalScore);
 
       insertData.push({
         alternative_code: `A${startCount + i + 1}`,

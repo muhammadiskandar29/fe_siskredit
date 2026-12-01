@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { generateDynamicQRIS } from '../lib/qrisGenerator';
+import { generateDynamicQRIS, COOP_BANK_ACCOUNTS, QRIS_MERCHANT_INFO } from '../lib/qrisGenerator';
 import { 
   Calendar, 
   CheckCircle2, 
@@ -73,7 +73,14 @@ export const InstallmentsModal: React.FC<Props> = ({
 
   // Selected installment for payment upload or view proof
   const [selectedInstallment, setSelectedInstallment] = useState<InstallmentData | null>(null);
-  const [dynamicQris, setDynamicQris] = useState<{ rawString: string; totalBayar: number; qrImageUrl: string } | null>(null);
+  const [paymentChannel, setPaymentChannel] = useState<'qris' | 'transfer'>('qris');
+  const [dynamicQris, setDynamicQris] = useState<{
+    rawString: string;
+    totalBayar: number;
+    qrImageUrl: string;
+    merchantName: string;
+    nmid: string;
+  } | null>(null);
   const [proofFile, setProofFile] = useState<{ name: string; base64: string }>({ name: '', base64: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -84,6 +91,7 @@ export const InstallmentsModal: React.FC<Props> = ({
       fetchInstallments();
       setMsg(null);
       setSelectedInstallment(null);
+      setPaymentChannel('qris');
       setDynamicQris(null);
     }
   }, [isOpen, loanId]);
@@ -94,7 +102,6 @@ export const InstallmentsModal: React.FC<Props> = ({
         nominal: selectedInstallment.amount,
         kodeUnik: selectedInstallment.kode_unik || 0,
         invoiceNumber: `${data.application_number}-B${selectedInstallment.installment_number}`,
-        merchantName: 'KOPKAR AL-AZHAR BSD',
       });
       setDynamicQris(qris);
     } else {
@@ -231,8 +238,8 @@ export const InstallmentsModal: React.FC<Props> = ({
                     Potong Gaji (Payroll)
                   </span>
                 ) : (
-                  <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">
-                    Pembayaran Mandiri (QRIS Dinamis)
+                    <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">
+                    Pembayaran Mandiri (QRIS &amp; Transfer Bank)
                   </span>
                 )}
                 {isFullyPaid && (
@@ -309,8 +316,8 @@ export const InstallmentsModal: React.FC<Props> = ({
                       </span>
                     </div>
                     <p className="text-slate-600 leading-relaxed">
-                      Pembayaran dilakukan mandiri setiap bulan via Scan QRIS Dinamis atau transfer rekening Bank Muamalat Koperasi. 
-                      Setiap tagihan dilengkapi <strong>3 Digit Kode Unik</strong> agar teridentifikasi secara instan.
+                      Pembayaran dilakukan mandiri setiap bulan via <strong>Scan QRIS Dinamis</strong> (nominal terkunci otomatis) atau <strong>Transfer Manual</strong> ke rekening resmi <strong>Bank BSI</strong> / <strong>Bank Muamalat</strong> Koperasi.
+                      Setiap tagihan dilengkapi <strong>3 Digit Kode Unik</strong> agar terverifikasi secara cepat.
                     </p>
                   </div>
                 </div>
@@ -336,59 +343,166 @@ export const InstallmentsModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* DYNAMIC QRIS & MANUAL TRANSFER PAYMENT CARD (When Selected) */}
+              {/* DYNAMIC QRIS & MANUAL BANK TRANSFER PAYMENT CARD (When Selected) */}
               {selectedInstallment && !isPayroll && userRole === 'anggota' && dynamicQris && (
                 <div className="p-5 rounded-3xl bg-slate-900 text-white border-2 border-emerald-500 shadow-xl space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                    <div className="flex items-center gap-2">
+                  {/* Top Bar */}
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3 gap-2">
+                    <div className="flex items-center gap-2.5">
                       <span className="p-1.5 bg-emerald-500 text-slate-950 rounded-lg">
-                        <QrCode className="w-4 h-4" />
+                        {paymentChannel === 'qris' ? <QrCode className="w-4 h-4" /> : <CreditCard className="w-4 h-4" />}
                       </span>
                       <div>
                         <h4 className="font-extrabold text-sm text-white">
-                          QRIS Dinamis — Angsuran ke-{selectedInstallment.installment_number}
+                          Pembayaran Mandiri — Angsuran ke-{selectedInstallment.installment_number}
                         </h4>
                         <span className="text-[11px] text-emerald-300 font-medium">
-                          Nominal terkunci otomatis via QRIS Standar Bank Indonesia (EMVCo)
+                          {paymentChannel === 'qris'
+                            ? 'QRIS Dinamis resmi Koperasi (nominal terkunci otomatis via EMVCo)'
+                            : 'Transfer Bank Manual ke Rekening Resmi BSI / Bank Muamalat Koperasi'}
                         </span>
                       </div>
                     </div>
-                    <button 
-                      onClick={() => setSelectedInstallment(null)} 
-                      className="text-xs text-slate-400 hover:text-white font-bold bg-slate-800 px-2.5 py-1 rounded-lg transition"
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInstallment(null)}
+                      className="text-xs text-slate-400 hover:text-white font-bold bg-slate-800 px-2.5 py-1 rounded-lg transition shrink-0"
                     >
                       Tutup
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
-                    
-                    {/* Left: QR Code Preview */}
-                    <div className="flex flex-col items-center bg-white p-4 rounded-2xl text-slate-900 shadow-inner">
-                      <div className="text-center mb-2">
-                        <span className="font-black text-xs tracking-wider block text-slate-800">QRIS STANDAR PEMBAYARAN NASIONAL</span>
-                        <span className="text-[10px] text-slate-500">KOPERASI KARYAWAN AL-AZHAR BSD</span>
-                      </div>
+                  {/* Payment Option Selector (QRIS Dinamis vs Transfer Manual BSI / Muamalat) */}
+                  <div className="grid grid-cols-2 gap-2 p-1 bg-slate-800 rounded-2xl border border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentChannel('qris')}
+                      className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-extrabold text-xs transition ${
+                        paymentChannel === 'qris'
+                          ? 'bg-emerald-600 text-white shadow-md'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                      }`}
+                    >
+                      <QrCode className="w-4 h-4" />
+                      <span>QRIS Dinamis</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentChannel('transfer')}
+                      className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-extrabold text-xs transition ${
+                        paymentChannel === 'transfer'
+                          ? 'bg-emerald-600 text-white shadow-md'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                      }`}
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Transfer Bank Manual</span>
+                    </button>
+                  </div>
 
-                      <div className="p-2 border-2 border-dashed border-slate-300 rounded-xl bg-slate-50">
-                        <img 
-                          src={dynamicQris.qrImageUrl} 
-                          alt="QRIS Dinamis" 
-                          className="w-48 h-48 object-contain rounded-lg"
-                        />
-                      </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
 
-                      <div className="text-center mt-2.5 space-y-0.5">
-                        <span className="text-[10px] font-mono text-slate-500 block">NMID: ID1020261109001</span>
-                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-block">
-                          Scan dengan BCA Mobile, Livin, GoPay, OVO, Dana, dll.
-                        </span>
-                      </div>
-                    </div>
+                    {/* Left Panel: Changes based on Selected Payment Option */}
+                    {paymentChannel === 'qris' ? (
+                      <div className="flex flex-col items-center bg-white p-4 rounded-2xl text-slate-900 shadow-inner">
+                        <div className="text-center mb-2">
+                          <span className="font-black text-xs tracking-wider block text-slate-800">
+                            QRIS STANDAR PEMBAYARAN NASIONAL
+                          </span>
+                          <span className="text-[11px] font-extrabold text-emerald-800 block mt-0.5">
+                            {dynamicQris.merchantName}
+                          </span>
+                        </div>
 
-                    {/* Right: Payment Breakdown & Bank Muamalat Transfer */}
+                        <div className="p-2 border-2 border-dashed border-slate-300 rounded-xl bg-slate-50">
+                          <img
+                            src={dynamicQris.qrImageUrl}
+                            alt="QRIS Dinamis KOPKAR DAMAIALAZHAR"
+                            className="w-52 h-52 object-contain rounded-lg"
+                          />
+                        </div>
+
+                        <div className="text-center mt-2.5 space-y-1">
+                          <span className="text-[10px] font-mono font-bold text-slate-600 block">
+                            NMID: {dynamicQris.nmid} • {QRIS_MERCHANT_INFO.terminal}
+                          </span>
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200 inline-block">
+                            Nominal Rp {dynamicQris.totalBayar.toLocaleString('id-ID')} otomatis terkunci saat discan
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            Dukung BSI Mobile, Muamalat DIN, BCA, Livin, GoPay, OVO, DANA
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                          <Building className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Pilih Rekening Tujuan Koperasi:</span>
+                        </div>
+
+                        {COOP_BANK_ACCOUNTS.map((bank) => {
+                          const isBsi = bank.id === 'bsi';
+                          const copyKey = `rek-${bank.id}`;
+                          return (
+                            <div
+                              key={bank.id}
+                              className={`p-3.5 rounded-2xl border transition space-y-2 ${
+                                isBsi
+                                  ? 'bg-teal-950/60 border-teal-500/40'
+                                  : 'bg-indigo-950/60 border-indigo-500/40'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md ${
+                                    isBsi
+                                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
+                                      : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                                  }`}
+                                >
+                                  {bank.bankName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => copyToClipboard(bank.accountNumberRaw, copyKey)}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition shrink-0"
+                                >
+                                  {copiedText === copyKey ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-yellow-300" />
+                                      <span>Tersalin</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      <span>Salin No Rek</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+
+                              <div>
+                                <div className="font-mono font-black text-base text-white tracking-wider">
+                                  {bank.accountNumberFormatted}
+                                </div>
+                                <div className="text-[11px] text-slate-300 font-semibold mt-0.5">
+                                  a.n. {bank.accountHolder}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        <p className="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 leading-relaxed">
+                          Pastikan nominal transfer sesuai hingga <strong>3 digit terakhir (kode unik)</strong> agar petugas dapat memverifikasi pembayaran Anda secara cepat.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Right Panel: Payment Breakdown & Upload Proof */}
                     <div className="space-y-3.5 text-xs">
-                      
+
                       {/* Price Breakdown */}
                       <div className="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700 space-y-2">
                         <div className="flex justify-between items-center text-slate-400">
@@ -398,7 +512,7 @@ export const InstallmentsModal: React.FC<Props> = ({
                         <div className="flex justify-between items-center text-amber-400">
                           <span className="flex items-center gap-1">
                             Kode Unik Verifikasi:
-                            <span className="text-[9px] bg-amber-400/20 px-1.5 py-0.2 rounded font-bold">Otomatis</span>
+                            <span className="text-[9px] bg-amber-400/20 px-1.5 py-0.5 rounded font-bold">Otomatis</span>
                           </span>
                           <span className="font-mono font-extrabold">+ Rp {selectedInstallment.kode_unik || 0}</span>
                         </div>
@@ -420,41 +534,30 @@ export const InstallmentsModal: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      {/* Bank Muamalat Alternative */}
-                      <div className="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700 space-y-1.5">
-                        <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                          Opsi Transfer Bank (Muamalat):
-                        </span>
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <span className="font-mono font-bold text-white text-sm">3910000280</span>
-                            <span className="block text-[11px] text-slate-400">a.n. Koperasi Karyawan Al-Azhar BSD</span>
-                          </div>
+                      {/* Quick Switch Hint */}
+                      {paymentChannel === 'qris' && (
+                        <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/80 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-300">
+                            Ingin transfer manual ke <strong>BSI</strong> atau <strong>Muamalat</strong>?
+                          </span>
                           <button
                             type="button"
-                            onClick={() => copyToClipboard('3910000280', 'rekening')}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] transition shadow-xs"
+                            onClick={() => setPaymentChannel('transfer')}
+                            className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline shrink-0"
                           >
-                            {copiedText === 'rekening' ? (
-                              <>
-                                <Check className="w-3 h-3 text-yellow-300" />
-                                <span>Tersalin</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Salin No Rek</span>
-                              </>
-                            )}
+                            Lihat Rekening
                           </button>
                         </div>
-                      </div>
+                      )}
 
                       {/* Upload Proof */}
                       <form onSubmit={handleUploadPayment} className="space-y-2 pt-1">
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Unggah Bukti Pembayaran ({paymentChannel === 'qris' ? 'Struk QRIS' : 'Bukti Transfer Bank'}):
+                        </label>
                         <div className="p-2.5 bg-slate-800 rounded-xl border border-slate-700 flex items-center justify-between">
                           <span className="font-mono text-[11px] text-slate-300 truncate pr-2">
-                            {proofFile.name || 'Belum upload struk/bukti transfer'}
+                            {proofFile.name || 'Belum upload struk/bukti pembayaran'}
                           </span>
                           <label className="cursor-pointer px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-bold text-[11px] shrink-0 transition">
                             Pilih File
@@ -472,7 +575,7 @@ export const InstallmentsModal: React.FC<Props> = ({
                           disabled={isSubmitting || !proofFile.base64}
                           className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-md transition disabled:opacity-50 flex items-center justify-center gap-2"
                         >
-                          {isSubmitting ? 'Mengunggah...' : 'Konfirmasi Bukti Transfer'}
+                          {isSubmitting ? 'Mengunggah...' : 'Konfirmasi & Kirim Bukti Pembayaran'}
                         </button>
                       </form>
 
@@ -537,8 +640,8 @@ export const InstallmentsModal: React.FC<Props> = ({
                                 <Building className="w-3 h-3 text-teal-600" /> Payroll (Tgl 25)
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-semibold text-[10px] border border-amber-200">
-                                Mandiri (QRIS)
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-semibold text-[10px] border border-amber-200">
+                                Mandiri (QRIS / Transfer)
                               </span>
                             )}
                           </td>
@@ -565,7 +668,7 @@ export const InstallmentsModal: React.FC<Props> = ({
                                 className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[10px] shadow-xs transition"
                               >
                                 <QrCode className="w-3 h-3 text-white" />
-                                {inst.status === 'menunggu_konfirmasi' ? 'Ganti Bukti' : 'Bayar QRIS'}
+                                {inst.status === 'menunggu_konfirmasi' ? 'Ganti Bukti' : 'Bayar Tagihan'}
                               </button>
                             )}
 

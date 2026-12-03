@@ -77,31 +77,36 @@ export const AdminDashboard: React.FC = () => {
 
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Realtime Detection Helpers for Credit Parameters
+  // Realtime Detection Helpers for Credit Parameters (Sesuai Bab 3 Skripsi — 4 Skala: 100/75/50/25)
   const detectC1 = (inputVal: string) => {
     if (!inputVal && inputVal !== '0') return { score: 100, label: 'Masukkan rasio Sisa THP' };
     const num = Number(inputVal.replace(/\D/g, ''));
-    if (num >= 50) return { score: 100, label: '✓ Kapasitas Gaji Sangat Aman (Sisa THP ≥ 50%) — Skor Kelayakan Maksimal' };
-    if (num >= 40) return { score: 75, label: '✓ Kapasitas Gaji Cukup Aman (40% - 49%) — Skor Kelayakan Baik' };
-    return { score: 25, label: '⚠️ Kapasitas Gaji Minim (< 40%) — Berisiko, Disarankan Penyesuaian Tenor' };
+    if (num >= 60) return { score: 100, label: '✓ Sisa THP ≥ 60% — Kapasitas Gaji Sangat Aman (Skor 100)' };
+    if (num >= 50) return { score: 75, label: '✓ Sisa THP 50% - 59% — Kapasitas Gaji Aman (Skor 75)' };
+    if (num >= 40) return { score: 50, label: '✓ Sisa THP 40% - 49% — Kapasitas Gaji Cukup (Skor 50)' };
+    return { score: 25, label: '⚠️ Sisa THP < 40% — Gugur Ambang Batas Likuiditas (Skor 25)' };
   };
 
   const detectC2 = (inputVal: string) => {
     if (!inputVal && inputVal !== '0') return { score: 100, label: 'Masukkan nominal Simpanan Koperasi' };
     const num = Number(inputVal.replace(/\D/g, ''));
-    if (num > 5000000) return { score: 100, label: '✓ Saldo Simpanan > Rp 5.000.000,- — Jaminan Sangat Kuat' };
-    if (num >= 3000000) return { score: 75, label: '✓ Saldo Simpanan Rp 3.000.000 - Rp 5.000.000,- — Jaminan Cukup Kuat' };
-    if (num >= 1000000) return { score: 50, label: '✓ Saldo Simpanan Rp 1.000.000 - Rp 2.999.999,- — Jaminan Standar' };
-    return { score: 25, label: '⚠️ Saldo Simpanan < Rp 1.000.000,- — Jaminan Minim' };
+    if (num > 5000000) return { score: 100, label: '✓ Saldo Simpanan > Rp 5.000.000,- — Jaminan Sangat Kuat (Skor 100)' };
+    if (num >= 3000000) return { score: 75, label: '✓ Saldo Simpanan Rp 3.000.000 - Rp 5.000.000,- — Jaminan Kuat (Skor 75)' };
+    if (num >= 1000000) return { score: 50, label: '✓ Saldo Simpanan Rp 1.000.000 - Rp 2.999.999,- — Jaminan Standar (Skor 50)' };
+    return { score: 25, label: '⚠️ Saldo Simpanan < Rp 1.000.000,- — Jaminan Minim (Skor 25)' };
   };
 
   const detectC3 = (inputVal: string) => {
     if (!inputVal && inputVal !== '0') return { score: 100, label: 'Masukkan masa kerja dalam tahun' };
     const num = Number(inputVal.replace(/\D/g, ''));
-    if (num > 5) return { score: 100, label: '✓ Pegawai Tetap > 5 Tahun — Stabilitas Prioritas Utama' };
-    if (num >= 3) return { score: 75, label: '✓ Pegawai Tetap ≤ 5 Tahun — Stabilitas Baik' };
-    if (num >= 2) return { score: 50, label: '✓ Pegawai Kontrak ≥ 2 Tahun — Stabilitas Cukup' };
-    return { score: 25, label: '⚠️ Pegawai Kontrak < 2 Tahun — Masa Ikatan Kerja Terbatas' };
+    const statusPeg = (selectedLoan?.status_pegawai || selectedLoan?.user?.status_pegawai || 'TETAP').toUpperCase();
+    const isTetap = statusPeg.includes('TETAP');
+    if (isTetap) {
+      if (num > 5) return { score: 100, label: '✓ Pegawai Tetap > 5 Tahun — Stabilitas Prioritas Utama (Skor 100)' };
+      return { score: 75, label: '✓ Pegawai Tetap ≤ 5 Tahun — Stabilitas Baik (Skor 75)' };
+    }
+    if (num >= 2) return { score: 50, label: '✓ Pegawai Kontrak ≥ 2 Tahun — Stabilitas Cukup (Skor 50)' };
+    return { score: 25, label: '⚠️ Pegawai Kontrak < 2 Tahun — Masa Ikatan Kerja Terbatas (Skor 25)' };
   };
 
   const detectC4 = (inputVal: string) => {
@@ -188,19 +193,17 @@ export const AdminDashboard: React.FC = () => {
     setGajiVerify(initGaji);
     setPotonganVerify(initPotongan);
 
-    if (loan.smart_evaluation) {
-      setValC1(String(loan.smart_evaluation.val_c1));
-      setValC2(String(loan.smart_evaluation.val_c2));
-      setValC3(String(loan.smart_evaluation.val_c3));
-      setValC4(String(loan.smart_evaluation.val_c4));
-      setAssessmentNotes(loan.verification_notes || 'Berkas telah dinilai dan diverifikasi oleh Petugas Simpin.');
-    } else {
-      setValC1(String(initPct));
-      setValC2(loan.simpanan_wajib ? Number(loan.simpanan_wajib).toLocaleString('id-ID') : '6.500.000');
-      setValC3(loan.masa_kerja_tahun ? String(loan.masa_kerja_tahun) : '6');
-      setValC4('100');
-      setAssessmentNotes('Dokumen divalidasi dan dinilai oleh Petugas Simpin.');
-    }
+    // Always pre-fill REAL member parameters (THP %, Simpanan Rp, Masa Kerja Thn, Riwayat C4)
+    setValC1(String(initPct));
+    setValC2(loan.simpanan_wajib ? Number(loan.simpanan_wajib).toLocaleString('id-ID') : '4.500.000');
+    setValC3(loan.masa_kerja_tahun ? String(loan.masa_kerja_tahun) : '6');
+    setValC4(loan.smart_evaluation?.val_c4 ? String(Math.round(Number(loan.smart_evaluation.val_c4))) : '100');
+    setAssessmentNotes(
+      loan.verification_notes ||
+      (loan.smart_evaluation
+        ? 'Berkas telah dinilai dan diverifikasi oleh Petugas Simpin.'
+        : 'Dokumen divalidasi dan dinilai oleh Petugas Simpin.')
+    );
   };
 
   const handleAssessSubmit = async (e: React.FormEvent) => {
@@ -510,7 +513,7 @@ export const AdminDashboard: React.FC = () => {
                     <td className="py-3.5 px-4 font-mono font-bold text-slate-900">{loan.application_number}</td>
                     <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{loan.user?.name}</div>
-                      <div className="text-[11px] text-slate-400">Unit {loan.user?.unit_kerja} • NIK: {loan.user?.nik}</div>
+                      <div className="text-[11px] text-slate-400">{loan.user?.unit_kerja?.startsWith('Unit') ? loan.user.unit_kerja : `Unit ${loan.user?.unit_kerja || '-'}`} • NIK: {loan.user?.nik}</div>
                     </td>
                     <td className="py-3.5 px-4">
                       <span className="font-bold text-slate-900">{formatCurrency(loan.nominal_pengajuan)}</span>

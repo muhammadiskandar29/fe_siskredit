@@ -18,7 +18,12 @@ export async function POST(
     const loan = await prisma.loanApplication.update({
       where: { id: loanId },
       data: { status: 'forwarded_to_chairman' },
-      include: { user: true },
+      include: {
+        user: true,
+        documents: true,
+        evaluation: true,
+        approvalLogs: { include: { approver: true } },
+      },
     });
 
     // Notify Ketua Koperasi
@@ -37,10 +42,20 @@ export async function POST(
       });
     }
 
+    const formattedLoan = {
+      ...loan,
+      application_number: loan.nomor_pengajuan,
+      keperluan_pinjaman: loan.tujuan_pinjaman,
+      verification_notes: loan.catat_verifikasi,
+      approval_notes: loan.catat_approval,
+      smart_evaluation: loan.evaluation,
+      logs: loan.approvalLogs,
+    };
+
     return NextResponse.json({
       success: true,
       message: 'Permohonan pinjaman berhasil diteruskan ke Ketua Koperasi',
-      data: loan,
+      data: formattedLoan,
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, message: error?.message || 'Server error' }, { status: 500 });

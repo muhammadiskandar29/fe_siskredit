@@ -20,16 +20,21 @@ export async function POST(
 
     const loan = await prisma.loanApplication.findUnique({
       where: { id: loanId },
+      include: { evaluation: true },
     });
 
     if (!loan) {
       return NextResponse.json({ success: false, message: 'Pinjaman tidak ditemukan' }, { status: 404 });
     }
 
-    const count = await prisma.smartEvaluation.count();
-    const altCode = `A${count + 1}`;
+    // Preserve existing alternative_code (e.g. A1-A5) when re-evaluating an existing loan
+    let altCode = loan.evaluation?.alternative_code;
+    if (!altCode) {
+      const count = await prisma.smartEvaluation.count({ where: { is_delete: 0 } });
+      altCode = `A${count + 1}`;
+    }
 
-    const evaluation = await SmartEngineService.calculateWithAssessedValues(
+    await SmartEngineService.calculateWithAssessedValues(
       loanId,
       loan.nominal_pengajuan,
       parseFloat(val_c1 ?? 75),
@@ -39,16 +44,38 @@ export async function POST(
       altCode
     );
 
-    // Update status to smart_calculated
-    await prisma.loanApplication.update({
+    // Update status to smart_calculated (or keep approved/disbursed if already approved)
+    const nextStatus = ['approved', 'disbursed'].includes(loan.status) ? loan.status : 'smart_calculated';
+    const updatedLoan = await prisma.loanApplication.update({
       where: { id: loanId },
-      data: { status: 'smart_calculated' },
+      data: {
+        status: nextStatus,
+        catat_verifikasi: body.verification_notes || loan.catat_verifikasi,
+      },
+      include: {
+        user: true,
+        documents: true,
+        evaluation: true,
+        approvalLogs: {
+          include: { approver: true },
+        },
+      },
     });
+
+    const formattedLoan = {
+      ...updatedLoan,
+      application_number: updatedLoan.nomor_pengajuan,
+      keperluan_pinjaman: updatedLoan.tujuan_pinjaman,
+      verification_notes: updatedLoan.catat_verifikasi,
+      approval_notes: updatedLoan.catat_approval,
+      smart_evaluation: updatedLoan.evaluation,
+      logs: updatedLoan.approvalLogs,
+    };
 
     return NextResponse.json({
       success: true,
       message: 'Penilaian SMART berhasil dihitung',
-      data: evaluation,
+      data: formattedLoan,
     });
   } catch (error: any) {
     console.error('Error assessing smart:', error);

@@ -14,15 +14,26 @@ export async function POST(
 
     const { id } = await params;
     const loanId = parseInt(id);
-    const { notes } = await req.json();
+    const body = await req.json();
+    const { notes, nominal_pengajuan, tenor_bulan, keperluan } = body;
+
+    const updateData: any = {
+      status: 'revision_required',
+      catat_verifikasi: notes,
+    };
+    if (nominal_pengajuan) updateData.nominal_pengajuan = parseFloat(nominal_pengajuan);
+    if (tenor_bulan) updateData.tenor_bulan = parseInt(tenor_bulan);
+    if (keperluan) updateData.tujuan_pinjaman = keperluan;
 
     const loan = await prisma.loanApplication.update({
       where: { id: loanId },
-      data: {
-        status: 'revision_required',
-        catat_verifikasi: notes,
+      data: updateData,
+      include: {
+        user: true,
+        documents: true,
+        evaluation: true,
+        approvalLogs: { include: { approver: true } },
       },
-      include: { user: true },
     });
 
     // Notify member
@@ -36,10 +47,20 @@ export async function POST(
       },
     });
 
+    const formattedLoan = {
+      ...loan,
+      application_number: loan.nomor_pengajuan,
+      keperluan_pinjaman: loan.tujuan_pinjaman,
+      verification_notes: loan.catat_verifikasi,
+      approval_notes: loan.catat_approval,
+      smart_evaluation: loan.evaluation,
+      logs: loan.approvalLogs,
+    };
+
     return NextResponse.json({
       success: true,
       message: 'Permintaan revisi berhasil dikirim ke anggota pemohon',
-      data: loan,
+      data: formattedLoan,
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, message: error?.message || 'Server error' }, { status: 500 });

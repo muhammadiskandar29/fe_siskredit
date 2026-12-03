@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
             include: { approver: true },
           },
         },
-        orderBy: { id: 'desc' },
+        orderBy: { id: 'asc' },
       });
 
       // Format fields for frontend compatibility

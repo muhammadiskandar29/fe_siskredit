@@ -10,12 +10,12 @@ async function initFaceApiEngine(onProgress?: (msg: string) => void): Promise<an
   if (typeof window === 'undefined') return null;
   if (faceApiModule) return faceApiModule;
 
-  onProgress?.('Memuat engine AI wajah...');
+  onProgress?.('Menyiapkan verifikasi wajah...');
   const imported: any = await import('@vladmandic/face-api');
   const faceapi = imported?.nets ? imported : imported?.default || imported;
 
   if (!faceapi?.nets) {
-    throw new Error('Modul AI wajah gagal dimuat di browser.');
+    throw new Error('Layanan verifikasi wajah tidak dapat dimuat. Silakan muat ulang halaman.');
   }
 
   if (faceapi.tf) {
@@ -51,7 +51,7 @@ export async function loadDetectorModels(onProgress?: (msg: string) => void): Pr
   detectorPromise = (async () => {
     const faceapi = await initFaceApiEngine(onProgress);
     const MODEL_URL = '/models';
-    onProgress?.('Menyiapkan detektor wajah...');
+    onProgress?.('Menyiapkan kamera verifikasi...');
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
       faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
@@ -79,7 +79,7 @@ export async function loadFaceModels(onProgress?: (msg: string) => void): Promis
   allModelsPromise = (async () => {
     const faceapi = await initFaceApiEngine(onProgress);
     const MODEL_URL = '/models';
-    onProgress?.('Menyiapkan model biometrik (unduh 1x saja)...');
+    onProgress?.('Menyiapkan verifikasi wajah...');
     await Promise.all([
       detectorLoaded ? Promise.resolve() : faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
       detectorLoaded ? Promise.resolve() : faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
@@ -214,7 +214,7 @@ export async function detectFaceWithGuidance(
       detected: false,
       wellPositioned: false,
       confidence: 0,
-      guidance: 'Menyiapkan detektor wajah...',
+      guidance: 'Menyiapkan verifikasi wajah...',
     };
   }
 
@@ -305,7 +305,7 @@ export async function extractFaceDescriptor(
 
 export function captureWatermarkedSelfie(
   videoEl: HTMLVideoElement,
-  tag = 'e-KYC LIVE'
+  tag = 'VERIFIKASI WAJAH'
 ): string {
   const canvas = document.createElement('canvas');
   const w = 360;

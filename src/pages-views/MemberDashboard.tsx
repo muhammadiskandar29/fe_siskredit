@@ -936,7 +936,7 @@ export const MemberDashboard: React.FC = () => {
       <SecurityVerifyModal
         isOpen={showApplySecurityModal}
         title="Verifikasi Identitas Pengajuan Kredit"
-        subtitle="Scan wajah live (e-KYC) atau masukkan PIN 6-Digit Anda sebelum mengirim permohonan."
+        subtitle="Lakukan verifikasi wajah atau masukkan PIN 6 digit Anda sebelum mengirim permohonan."
         purpose="loan_application"
         hasPin={Boolean(user?.has_pin)}
         hasFace={Boolean(user?.has_face)}

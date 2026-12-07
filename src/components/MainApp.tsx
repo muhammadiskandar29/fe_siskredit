@@ -118,7 +118,7 @@ const MainLayout: React.FC = () => {
           </p>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 px-3 py-1 rounded-full border border-slate-200">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Proteksi 2FA Biometrik, PIN &amp; e-SK QR</span>
+            <span>Verifikasi Wajah, PIN Keamanan &amp; e-SK Resmi</span>
           </div>
         </div>
       </footer>

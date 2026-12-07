@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
 
     if (!isValidFaceDescriptor(descriptor)) {
       return NextResponse.json(
-        { success: false, message: 'Data vektor biometrik wajah (128-dim) tidak valid. Coba ulangi scan kamera.' },
+        { success: false, message: 'Wajah tidak terbaca dengan jelas. Pastikan pencahayaan cukup lalu coba kembali.' },
         { status: 422 }
       );
     }
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Biometrik Wajah berhasil didaftarkan & dienkripsi ke profil Anda.',
+      message: 'Verifikasi wajah berhasil diaktifkan pada akun Anda.',
       data: {
         has_face: true,
         face_enrolled_at: now.toISOString(),

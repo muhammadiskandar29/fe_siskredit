@@ -172,11 +172,11 @@ export const SecuritySetupModal: React.FC<Props> = ({
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
         scheduleDetectionLoop(mySession);
-      } catch (err: any) {
+      } catch {
         if (sessionRef.current !== mySession) return;
         setMsg({
           type: 'error',
-          text: `Gagal memuat model AI wajah: ${err?.message || 'Periksa koneksi internet lalu klik Reset Kamera.'}`,
+          text: 'Gagal menyiapkan kamera verifikasi. Periksa koneksi internet Anda lalu klik Muat Ulang.',
         });
       }
     })();
@@ -233,7 +233,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
         return;
       }
 
-      const photo = captureWatermarkedSelfie(videoRef.current, 'ENROLL BIOMETRIK');
+      const photo = captureWatermarkedSelfie(videoRef.current, 'VERIFIKASI WAJAH');
       setCapturedPreview(photo);
 
       const res = await api.post('/security/enroll-face', {
@@ -246,7 +246,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
         await onUpdated();
       }
     } catch (err: any) {
-      setMsg({ type: 'error', text: err.response?.data?.message || 'Gagal mendaftarkan biometrik wajah.' });
+      setMsg({ type: 'error', text: err.response?.data?.message || 'Gagal mendaftarkan data wajah.' });
     } finally {
       setIsEnrollingFace(false);
     }
@@ -258,7 +258,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
   const pillText = !cameraReady
     ? 'Membuka kamera...'
     : !modelsReady
-    ? statusLabel || 'Menyiapkan sistem AI wajah...'
+    ? statusLabel || 'Menyiapkan verifikasi wajah...'
     : guidanceText;
 
   return (
@@ -271,8 +271,8 @@ export const SecuritySetupModal: React.FC<Props> = ({
               <ShieldCheck className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h3 className="font-bold text-sm tracking-tight">Pengaturan Keamanan Akun (2FA)</h3>
-              <p className="text-[11px] text-slate-400">Proteksi PIN 6-Digit &amp; Biometrik Wajah</p>
+              <h3 className="font-bold text-sm tracking-tight">Pengaturan Keamanan Akun</h3>
+              <p className="text-[11px] text-slate-400">Proteksi PIN 6 Digit &amp; Verifikasi Wajah</p>
             </div>
           </div>
           <button
@@ -301,7 +301,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
           <div className="flex items-center justify-between bg-white px-3 py-1.5 rounded-xl border border-slate-200">
             <span className="text-slate-600 font-medium flex items-center gap-1.5">
               <ScanFace className="w-3.5 h-3.5 text-slate-500" />
-              Biometrik
+              Wajah
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -328,7 +328,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
             }`}
           >
             <KeyRound className="w-4 h-4" />
-            <span>PIN Keamanan 6-Digit</span>
+            <span>PIN Keamanan 6 Digit</span>
           </button>
           <button
             type="button"
@@ -343,7 +343,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
             }`}
           >
             <ScanFace className="w-4 h-4" />
-            <span>Biometrik Wajah (Kamera)</span>
+            <span>Verifikasi Wajah</span>
           </button>
         </div>
 
@@ -369,7 +369,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
           {tab === 'pin' ? (
             <form onSubmit={handleSavePin} className="space-y-3.5">
               <p className="text-xs text-slate-500 leading-relaxed">
-                PIN 6-Digit terenkripsi <code className="text-[11px] bg-slate-100 px-1 rounded">Bcrypt</code> digunakan untuk verifikasi login 2-langkah, pengajuan pinjaman, dan otorisasi pencairan dana.
+                PIN keamanan 6 digit digunakan untuk melindungi proses masuk akun, pengajuan pinjaman, dan persetujuan transaksi Anda.
               </p>
 
               {hasPin && (
@@ -496,8 +496,8 @@ export const SecuritySetupModal: React.FC<Props> = ({
                     className="w-16 h-12 rounded-lg object-cover border border-emerald-300"
                   />
                   <div className="text-[11px] text-emerald-900">
-                    <div className="font-bold">Snapshot Biometrik Tersimpan</div>
-                    <div className="text-emerald-700">128 vektor wajah aktif untuk verifikasi otomatis.</div>
+                    <div className="font-bold">Data Wajah Berhasil Disimpan</div>
+                    <div className="text-emerald-700">Verifikasi wajah kini aktif untuk melindungi akun Anda.</div>
                   </div>
                 </div>
               )}
@@ -509,7 +509,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
                   className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Reset Kamera</span>
+                  <span>Muat Ulang</span>
                 </button>
                 <button
                   type="button"
@@ -524,12 +524,12 @@ export const SecuritySetupModal: React.FC<Props> = ({
                   )}
                   <span>
                     {isEnrollingFace
-                      ? 'Merekam Wajah...'
+                      ? 'Menyimpan Data Wajah...'
                       : !modelsReady && cameraReady
-                      ? 'Menyiapkan Model AI...'
+                      ? 'Menyiapkan Kamera...'
                       : hasFace
-                      ? 'Perbarui Biometrik Wajah'
-                      : 'Rekam & Daftarkan Wajah'}
+                      ? 'Perbarui Data Wajah'
+                      : 'Simpan & Aktifkan Verifikasi Wajah'}
                   </span>
                 </button>
               </div>

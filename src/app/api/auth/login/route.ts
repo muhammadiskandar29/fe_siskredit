@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
       const preAuthToken = signPreAuthToken(user.id, user.email, user.role);
       return NextResponse.json({
         success: true,
-        message: 'Kredensial valid. Lanjutkan verifikasi keamanan (PIN / Biometrik Wajah).',
+        message: 'Silakan pilih metode verifikasi keamanan untuk melanjutkan.',
         data: {
           requires_2fa: true,
           pre_auth_token: preAuthToken,

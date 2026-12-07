@@ -16,8 +16,10 @@ import {
 } from '../lib/faceApi';
 import {
   AlertCircle,
+  ArrowLeft,
   Camera,
   CheckCircle2,
+  ChevronRight,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -48,6 +50,7 @@ interface Props {
   onOpenSetup?: () => void;
 }
 
+type VerifyMode = 'choose' | 'face' | 'pin';
 type AutoScanPhase = 'init' | 'scanning' | 'matching' | 'matched' | 'rejected' | 'paused';
 
 const MAX_AUTO_ATTEMPTS = 3;
@@ -65,8 +68,18 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   onVerified,
   onOpenSetup,
 }) => {
-  const defaultTab: 'pin' | 'face' = hasFace ? 'face' : hasPin ? 'pin' : 'face';
-  const [tab, setTab] = useState<'pin' | 'face'>(defaultTab);
+  const showPinOption = hasPin;
+  const showFaceOption = hasFace || captureLiveSelfieFallback;
+  const hasBothOptions = showPinOption && showFaceOption;
+
+  const getInitialMode = (): VerifyMode => {
+    if (hasBothOptions) return 'choose';
+    if (showFaceOption) return 'face';
+    if (showPinOption) return 'pin';
+    return 'choose';
+  };
+
+  const [mode, setMode] = useState<VerifyMode>(getInitialMode);
   const [pinDigits, setPinDigits] = useState<string[]>(['', '', '', '', '', '']);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -86,12 +99,12 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const [statusLabel, setStatusLabel] = useState('Membuka kamera...');
   const [faceDetected, setFaceDetected] = useState(false);
   const [faceWellPositioned, setFaceWellPositioned] = useState(false);
-  const [guidanceText, setGuidanceText] = useState('Hadapkan wajah ke dalam bingkai oval');
+  const [guidanceText, setGuidanceText] = useState('Posisikan wajah lurus di dalam bingkai oval');
   const [scanPhase, setScanPhase] = useState<AutoScanPhase>('init');
 
   useEffect(() => {
     if (isOpen) {
-      setTab(hasFace ? 'face' : hasPin ? 'pin' : 'face');
+      setMode(getInitialMode());
       setPinDigits(['', '', '', '', '', '']);
       setError(null);
       setSuccessMsg(null);
@@ -99,6 +112,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       setScanPhase('init');
       failCountRef.current = 0;
       matchingLockRef.current = false;
+      // Silently warm up face verification in background while user chooses method
       if (hasFace) {
         loadFaceModels()
           .then(() => setModelsReady(true))
@@ -107,16 +121,16 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     } else {
       stopCamera();
     }
-  }, [isOpen, hasPin, hasFace]);
+  }, [isOpen, hasPin, hasFace, captureLiveSelfieFallback]);
 
   useEffect(() => {
-    if (isOpen && tab === 'face' && (hasFace || captureLiveSelfieFallback)) {
+    if (isOpen && mode === 'face' && showFaceOption) {
       startCamera();
     } else {
       stopCamera();
     }
     return () => stopCamera();
-  }, [isOpen, tab, hasFace, captureLiveSelfieFallback]);
+  }, [isOpen, mode, hasFace, captureLiveSelfieFallback]);
 
   const stopCamera = () => {
     sessionRef.current += 1;
@@ -138,7 +152,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   };
 
   /**
-   * Automatic hands-free Face ID matching against database (no button needed when hasFace === true).
+   * Automatic hands-free face verification when account has enrolled face data.
    */
   const runAutoFaceMatch = async (mySession: number) => {
     if (matchingLockRef.current || sessionRef.current !== mySession || !videoRef.current) return;
@@ -158,7 +172,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
 
       const selfiePhoto = captureWatermarkedSelfie(
         videoRef.current,
-        purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
+        purpose === 'loan_application' ? 'VERIFIKASI PENGAJUAN' : 'VERIFIKASI WAJAH'
       );
 
       const res = await api.post('/security/verify-face', {
@@ -199,7 +213,6 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       }
 
       setScanPhase('rejected');
-      // 2.2s cooldown before next automatic scan attempt so user can adjust or switch to PIN
       setTimeout(() => {
         if (sessionRef.current === mySession) {
           setScanPhase('scanning');
@@ -219,7 +232,6 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     const tick = async () => {
       if (sessionRef.current !== mySession) return;
 
-      // Pause scanning if we already matched, hit max attempts, or are mid-verification
       if (matchingLockRef.current || failCountRef.current >= MAX_AUTO_ATTEMPTS) {
         if (sessionRef.current === mySession && failCountRef.current < MAX_AUTO_ATTEMPTS) {
           detectTimerRef.current = setTimeout(tick, 450);
@@ -307,11 +319,9 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
         scheduleDetectionLoop(mySession, hasFace);
-      } catch (err: any) {
+      } catch {
         if (sessionRef.current !== mySession) return;
-        setError(
-          `Gagal memuat model AI wajah: ${err?.message || 'Coba muat ulang kamera atau gunakan PIN 6-Digit.'}`
-        );
+        setError('Gagal menyiapkan kamera verifikasi. Periksa koneksi internet Anda lalu coba kembali.');
       }
     })();
 
@@ -380,7 +390,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         }, 400);
       }
     } catch (err: any) {
-      setError(err.response?.data?.message || 'PIN tidak sesuai.');
+      setError(err.response?.data?.message || 'PIN keamanan tidak sesuai.');
       setPinDigits(['', '', '', '', '', '']);
       inputRefs.current[0]?.focus();
     } finally {
@@ -388,7 +398,6 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     }
   };
 
-  // Manual capture only for first-time e-KYC selfie fallback (when member hasn't enrolled face yet)
   const handleCaptureSelfieFallback = async () => {
     if (!videoRef.current || !cameraReady || !modelsReady) return;
     setError(null);
@@ -403,10 +412,10 @@ export const SecurityVerifyModal: React.FC<Props> = ({
 
       const selfiePhoto = captureWatermarkedSelfie(
         videoRef.current,
-        purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
+        purpose === 'loan_application' ? 'VERIFIKASI PENGAJUAN' : 'VERIFIKASI WAJAH'
       );
 
-      setSuccessMsg('Wajah terdeteksi. Foto e-KYC live berhasil diambil!');
+      setSuccessMsg('Foto verifikasi wajah berhasil diambil.');
       stopCamera();
       setTimeout(() => {
         onVerified({
@@ -416,7 +425,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         });
       }, 450);
     } catch (err: any) {
-      setError(err?.message || 'Gagal mengambil foto e-KYC.');
+      setError(err?.message || 'Gagal mengambil foto verifikasi wajah.');
     } finally {
       setIsVerifying(false);
     }
@@ -424,18 +433,16 @@ export const SecurityVerifyModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
-  const showPinTab = hasPin;
-  const showFaceTab = hasFace || captureLiveSelfieFallback;
   const readyForAction = cameraReady && modelsReady;
 
   const pillText = !cameraReady
     ? 'Membuka kamera...'
     : !modelsReady
-    ? statusLabel || 'Menyiapkan sistem AI wajah...'
+    ? statusLabel || 'Menyiapkan verifikasi wajah...'
     : scanPhase === 'matching'
-    ? 'Mencocokkan wajah dengan database...'
+    ? 'Memverifikasi identitas Anda...'
     : scanPhase === 'matched'
-    ? 'Wajah Cocok — Akses Diterima!'
+    ? 'Wajah Cocok — Verifikasi Berhasil'
     : scanPhase === 'rejected'
     ? 'Wajah Tidak Cocok — Memindai ulang...'
     : scanPhase === 'paused'
@@ -490,38 +497,31 @@ export const SecurityVerifyModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Method Tabs (if both available) */}
-        {showPinTab && showFaceTab && (
-          <div className="flex border-b border-slate-200 text-xs font-semibold">
+        {/* Switcher bar when already inside one method & both methods are active */}
+        {hasBothOptions && mode !== 'choose' && (
+          <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
             <button
               type="button"
               onClick={() => {
-                setTab('face');
                 setError(null);
+                setSuccessMsg(null);
+                setMode('choose');
               }}
-              className={`flex-1 py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                tab === 'face'
-                  ? 'border-emerald-600 text-emerald-700 bg-emerald-50/40'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
+              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-semibold transition"
             >
-              <ScanFace className="w-4 h-4" />
-              <span>{hasFace ? 'Face ID Otomatis' : 'Selfie e-KYC Live'}</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Pilih metode lain</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setTab('pin');
                 setError(null);
+                setSuccessMsg(null);
+                setMode(mode === 'face' ? 'pin' : 'face');
               }}
-              className={`flex-1 py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                tab === 'pin'
-                  ? 'border-emerald-600 text-emerald-700 bg-emerald-50/40'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
+              className="text-emerald-700 hover:text-emerald-800 font-bold transition"
             >
-              <KeyRound className="w-4 h-4" />
-              <span>PIN 6-Digit</span>
+              {mode === 'face' ? 'Gunakan PIN 6 Digit' : 'Gunakan Verifikasi Wajah'}
             </button>
           </div>
         )}
@@ -542,10 +542,10 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             </div>
           )}
 
-          {!showPinTab && !showFaceTab ? (
+          {!showPinOption && !showFaceOption ? (
             <div className="text-center py-4 space-y-3">
               <p className="text-xs text-slate-600">
-                Akun Anda belum mengaktifkan PIN 6-Digit maupun Biometrik Wajah.
+                Akun Anda belum mengaktifkan PIN Keamanan maupun Verifikasi Wajah.
               </p>
               {onOpenSetup && (
                 <button
@@ -553,14 +553,68 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                   onClick={onOpenSetup}
                   className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
                 >
-                  Aktifkan PIN &amp; Biometrik Sekarang
+                  Atur Keamanan Akun Sekarang
                 </button>
               )}
             </div>
-          ) : tab === 'pin' && showPinTab ? (
+          ) : mode === 'choose' && hasBothOptions ? (
+            <div className="space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Pilih metode verifikasi keamanan yang ingin Anda gunakan untuk melanjutkan:
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setMode('face');
+                }}
+                className="w-full p-4 rounded-2xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition text-left flex items-center justify-between gap-3 group"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:bg-emerald-600 group-hover:text-white transition">
+                    <ScanFace className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">
+                      {hasFace ? 'Verifikasi Wajah' : 'Verifikasi Foto Wajah'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {hasFace
+                        ? 'Pindai wajah secara otomatis melalui kamera perangkat'
+                        : 'Ambil foto wajah langsung melalui kamera perangkat'}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setMode('pin');
+                }}
+                className="w-full p-4 rounded-2xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition text-left flex items-center justify-between gap-3 group"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 group-hover:bg-emerald-600 group-hover:text-white transition">
+                    <KeyRound className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">PIN Keamanan 6 Digit</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Masukkan 6 digit PIN keamanan yang telah Anda atur
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 shrink-0" />
+              </button>
+            </div>
+          ) : mode === 'pin' && showPinOption ? (
             <form onSubmit={handleVerifyPin} className="space-y-5">
               <p className="text-xs text-slate-500 text-center">
-                Masukkan <strong>6 digit PIN keamanan</strong> Anda untuk melanjutkan proses ini.
+                Masukkan <strong>6 digit PIN keamanan</strong> Anda untuk melanjutkan.
               </p>
 
               <div className="flex items-center justify-center gap-2">
@@ -595,8 +649,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             <div className="space-y-3">
               <p className="text-xs text-slate-500 text-center">
                 {hasFace
-                  ? 'Cukup hadapkan wajah ke kamera — sistem akan memindai & mencocokkan wajah Anda secara otomatis.'
-                  : 'Posisikan wajah di tengah bingkai oval untuk foto e-KYC live pengajuan.'}
+                  ? 'Hadapkan wajah Anda ke kamera — verifikasi akan berjalan secara otomatis.'
+                  : 'Posisikan wajah Anda di tengah bingkai oval untuk mengambil foto verifikasi.'}
               </p>
 
               <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[260px] sm:max-h-[280px] w-full flex items-center justify-center border border-slate-200">
@@ -628,17 +682,18 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Hands-free Face ID mode: NO manual verify button! */}
               {hasFace ? (
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
                     <ScanFace className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>
                       {scanPhase === 'paused'
-                        ? 'Gagal 3x — klik Coba Scan Ulang atau pakai PIN.'
+                        ? hasPin
+                          ? 'Gagal 3x — coba pindai ulang atau gunakan PIN.'
+                          : 'Gagal 3x — klik Pindai Ulang untuk mencoba lagi.'
                         : scanPhase === 'matched'
                         ? 'Identitas terkonfirmasi, mengalihkan...'
-                        : 'Pemindaian biometrik berjalan otomatis'}
+                        : 'Pemindaian wajah berjalan otomatis'}
                     </span>
                   </div>
                   {scanPhase === 'paused' ? (
@@ -648,7 +703,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Coba Scan Ulang</span>
+                      <span>Pindai Ulang</span>
                     </button>
                   ) : (
                     <button
@@ -658,7 +713,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                       title="Muat ulang kamera"
                     >
                       <RefreshCw className="w-3 h-3" />
-                      <span>Reset</span>
+                      <span>Muat Ulang</span>
                     </button>
                   )}
                 </div>
@@ -671,7 +726,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     title="Muat ulang kamera"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Reset</span>
+                    <span className="hidden sm:inline">Muat Ulang</span>
                   </button>
                   <button
                     type="button"
@@ -688,8 +743,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                       {isVerifying
                         ? 'Mengambil Foto...'
                         : !readyForAction && cameraReady
-                        ? 'Menyiapkan Model AI...'
-                        : 'Ambil Selfie e-KYC & Lanjutkan'}
+                        ? 'Menyiapkan Kamera...'
+                        : 'Ambil Foto Wajah & Lanjutkan'}
                     </span>
                   </button>
                 </div>

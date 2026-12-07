@@ -198,8 +198,8 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
                             <ShieldCheck className="w-4 h-4" />
                           </div>
                           <div>
-                            <div className="text-xs font-bold text-slate-900">Keamanan Akun (2FA)</div>
-                            <div className="text-[10px] text-slate-500">PIN 6-Digit &amp; Biometrik Wajah</div>
+                            <div className="text-xs font-bold text-slate-900">Keamanan Akun</div>
+                            <div className="text-[10px] text-slate-500">PIN 6 Digit &amp; Verifikasi Wajah</div>
                           </div>
                         </div>
                         <span

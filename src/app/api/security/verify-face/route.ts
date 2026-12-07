@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
 
     if (!user.face_descriptor) {
       return NextResponse.json(
-        { success: false, message: 'Biometrik wajah belum terdaftar pada akun ini. Silakan daftarkan wajah terlebih dahulu.' },
+        { success: false, message: 'Verifikasi wajah belum aktif pada akun ini. Silakan daftarkan wajah terlebih dahulu.' },
         { status: 400 }
       );
     }
@@ -55,14 +55,14 @@ export async function POST(req: NextRequest) {
       storedDescriptor = JSON.parse(user.face_descriptor);
     } catch {
       return NextResponse.json(
-        { success: false, message: 'Data biometrik tersimpan rusak. Silakan daftar ulang wajah Anda.' },
+        { success: false, message: 'Data wajah tersimpan perlu diperbarui. Silakan daftarkan ulang wajah Anda.' },
         { status: 500 }
       );
     }
 
     if (!isValidFaceDescriptor(storedDescriptor)) {
       return NextResponse.json(
-        { success: false, message: 'Data biometrik tersimpan tidak valid. Silakan daftar ulang wajah Anda.' },
+        { success: false, message: 'Data wajah tersimpan perlu diperbarui. Silakan daftarkan ulang wajah Anda.' },
         { status: 500 }
       );
     }
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          message: `Verifikasi wajah gagal (kecocokan ${similarityPct}%). Pastikan yang berada di depan kamera adalah pemilik akun asli.`,
+          message: 'Verifikasi wajah tidak cocok. Pastikan pemilik akun berada di depan kamera atau gunakan PIN 6 digit.',
           data: {
             verified: false,
             distance: Math.round(distance * 1000) / 1000,
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
       const token = signToken({ userId: user.id, email: user.email, role: user.role });
       return NextResponse.json({
         success: true,
-        message: `Wajah terverifikasi (${similarityPct}% cocok). Selamat datang!`,
+        message: 'Verifikasi wajah berhasil. Selamat datang!',
         data: {
           verified: true,
           method: 'face',
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: `Identitas wajah terverifikasi (${similarityPct}% cocok).`,
+      message: 'Identitas wajah berhasil diverifikasi.',
       data: {
         verified: true,
         method: 'face',

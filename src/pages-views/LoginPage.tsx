@@ -102,11 +102,11 @@ export const LoginPage: React.FC = () => {
             <div className="hidden lg:grid grid-cols-1 gap-2.5 mt-8 pt-6 border-t border-slate-800/80 text-xs text-slate-300">
               <div className="flex items-center gap-2.5">
                 <ScanFace className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Verifikasi Biometrik Wajah &amp; e-KYC Live</span>
+                <span>Verifikasi Wajah Otomatis</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <KeyRound className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Proteksi PIN Keamanan 6-Digit (2FA)</span>
+                <span>Proteksi PIN Keamanan 6 Digit</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <FileCheck2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -127,7 +127,7 @@ export const LoginPage: React.FC = () => {
             <div className="mb-6">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full mb-3">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Akses Terproteksi 2FA</span>
+                <span>Akses Terproteksi</span>
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
                 Masuk ke Akun Anda
@@ -219,7 +219,7 @@ export const LoginPage: React.FC = () => {
       {/* 2-Step Security Verification Modal (PIN / Biometric Face) */}
       <SecurityVerifyModal
         isOpen={Boolean(twoFaState)}
-        title="Verifikasi Keamanan Login (2FA)"
+        title="Verifikasi Keamanan Masuk"
         subtitle={twoFaState ? `Akun: ${twoFaState.userName}` : undefined}
         purpose="login"
         hasPin={Boolean(twoFaState?.hasPin)}

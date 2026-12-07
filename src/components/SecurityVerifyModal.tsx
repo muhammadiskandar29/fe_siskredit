@@ -48,6 +48,10 @@ interface Props {
   onOpenSetup?: () => void;
 }
 
+type AutoScanPhase = 'init' | 'scanning' | 'matching' | 'matched' | 'rejected' | 'paused';
+
+const MAX_AUTO_ATTEMPTS = 3;
+
 export const SecurityVerifyModal: React.FC<Props> = ({
   isOpen,
   title,
@@ -69,18 +73,21 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Camera state
+  // Camera & Auto-Face-ID state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionRef = useRef(0);
+  const matchingLockRef = useRef(false);
+  const failCountRef = useRef(0);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(() => isAllFaceModelsReady());
   const [statusLabel, setStatusLabel] = useState('Membuka kamera...');
   const [faceDetected, setFaceDetected] = useState(false);
   const [faceWellPositioned, setFaceWellPositioned] = useState(false);
-  const [guidanceText, setGuidanceText] = useState('Arahkan wajah lurus ke dalam bingkai oval');
+  const [guidanceText, setGuidanceText] = useState('Hadapkan wajah ke dalam bingkai oval');
+  const [scanPhase, setScanPhase] = useState<AutoScanPhase>('init');
 
   useEffect(() => {
     if (isOpen) {
@@ -89,6 +96,9 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       setError(null);
       setSuccessMsg(null);
       setIsVerifying(false);
+      setScanPhase('init');
+      failCountRef.current = 0;
+      matchingLockRef.current = false;
       if (hasFace) {
         loadFaceModels()
           .then(() => setModelsReady(true))
@@ -110,6 +120,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
 
   const stopCamera = () => {
     sessionRef.current += 1;
+    matchingLockRef.current = false;
     if (detectTimerRef.current) {
       clearTimeout(detectTimerRef.current);
       detectTimerRef.current = null;
@@ -126,32 +137,141 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     setFaceWellPositioned(false);
   };
 
-  const scheduleDetectionLoop = (mySession: number) => {
+  /**
+   * Automatic hands-free Face ID matching against database (no button needed when hasFace === true).
+   */
+  const runAutoFaceMatch = async (mySession: number) => {
+    if (matchingLockRef.current || sessionRef.current !== mySession || !videoRef.current) return;
+    matchingLockRef.current = true;
+    setScanPhase('matching');
+    setError(null);
+
+    try {
+      const extracted = await extractFaceDescriptor(videoRef.current);
+      if (sessionRef.current !== mySession) return;
+
+      if (!extracted.detected || !extracted.descriptor) {
+        setScanPhase('scanning');
+        matchingLockRef.current = false;
+        return;
+      }
+
+      const selfiePhoto = captureWatermarkedSelfie(
+        videoRef.current,
+        purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
+      );
+
+      const res = await api.post('/security/verify-face', {
+        descriptor: extracted.descriptor,
+        purpose,
+        pre_auth_token: preAuthToken,
+      });
+
+      if (sessionRef.current !== mySession) return;
+
+      if (res.data.success) {
+        setScanPhase('matched');
+        setSuccessMsg(res.data.message);
+        stopCamera();
+        setTimeout(() => {
+          onVerified({
+            method: 'face',
+            security_token: res.data.data.security_token,
+            selfie_photo: selfiePhoto,
+            similarity_pct: res.data.data.similarity_pct,
+            loginData: preAuthToken ? res.data.data : undefined,
+          });
+        }, 1100);
+        return;
+      }
+    } catch (err: any) {
+      if (sessionRef.current !== mySession) return;
+      failCountRef.current += 1;
+      const errMsg =
+        err.response?.data?.message ||
+        'Wajah tidak cocok dengan data akun. Pastikan pemilik akun berada di depan kamera.';
+      setError(errMsg);
+
+      if (failCountRef.current >= MAX_AUTO_ATTEMPTS) {
+        setScanPhase('paused');
+        matchingLockRef.current = false;
+        return;
+      }
+
+      setScanPhase('rejected');
+      // 2.2s cooldown before next automatic scan attempt so user can adjust or switch to PIN
+      setTimeout(() => {
+        if (sessionRef.current === mySession) {
+          setScanPhase('scanning');
+          matchingLockRef.current = false;
+        }
+      }, 2200);
+      return;
+    }
+
+    matchingLockRef.current = false;
+  };
+
+  const scheduleDetectionLoop = (mySession: number, autoVerify: boolean) => {
+    setScanPhase('scanning');
+    let steadyFrames = 0;
+
     const tick = async () => {
       if (sessionRef.current !== mySession) return;
+
+      // Pause scanning if we already matched, hit max attempts, or are mid-verification
+      if (matchingLockRef.current || failCountRef.current >= MAX_AUTO_ATTEMPTS) {
+        if (sessionRef.current === mySession && failCountRef.current < MAX_AUTO_ATTEMPTS) {
+          detectTimerRef.current = setTimeout(tick, 450);
+        }
+        return;
+      }
+
       if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
         try {
           const res = await detectFaceWithGuidance(videoRef.current);
           if (sessionRef.current !== mySession) return;
+
           setFaceDetected(res.detected);
           setFaceWellPositioned(res.wellPositioned);
-          setGuidanceText(res.guidance);
+
+          if (autoVerify) {
+            if (res.wellPositioned) {
+              steadyFrames += 1;
+              setGuidanceText('Wajah terdeteksi — Memindai otomatis...');
+              if (steadyFrames >= 2) {
+                steadyFrames = 0;
+                await runAutoFaceMatch(mySession);
+              }
+            } else {
+              steadyFrames = 0;
+              setGuidanceText(res.guidance);
+            }
+          } else {
+            setGuidanceText(res.guidance);
+          }
         } catch {
           // ignore transient frame error
         }
       }
-      if (sessionRef.current === mySession) {
-        detectTimerRef.current = setTimeout(tick, 600);
+
+      if (sessionRef.current === mySession && failCountRef.current < MAX_AUTO_ATTEMPTS) {
+        detectTimerRef.current = setTimeout(tick, 500);
       }
     };
-    detectTimerRef.current = setTimeout(tick, 250);
+
+    detectTimerRef.current = setTimeout(tick, 300);
   };
 
   const startCamera = async () => {
     stopCamera();
     const mySession = ++sessionRef.current;
+    failCountRef.current = 0;
+    matchingLockRef.current = false;
 
     setError(null);
+    setSuccessMsg(null);
+    setScanPhase('init');
     setStatusLabel('Membuka kamera...');
 
     const cameraTask = (async () => {
@@ -186,7 +306,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         }
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
-        scheduleDetectionLoop(mySession);
+        scheduleDetectionLoop(mySession, hasFace);
       } catch (err: any) {
         if (sessionRef.current !== mySession) return;
         setError(
@@ -196,6 +316,14 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     })();
 
     await Promise.all([cameraTask, modelTask]);
+  };
+
+  const handleRetryAutoScan = () => {
+    failCountRef.current = 0;
+    matchingLockRef.current = false;
+    setError(null);
+    setScanPhase('scanning');
+    scheduleDetectionLoop(sessionRef.current, hasFace);
   };
 
   const handleDigitChange = (idx: number, val: string) => {
@@ -249,7 +377,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             security_token: res.data.data.security_token,
             loginData: preAuthToken ? res.data.data : undefined,
           });
-        }, 350);
+        }, 400);
       }
     } catch (err: any) {
       setError(err.response?.data?.message || 'PIN tidak sesuai.');
@@ -260,69 +388,35 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     }
   };
 
-  const handleVerifyFace = async () => {
+  // Manual capture only for first-time e-KYC selfie fallback (when member hasn't enrolled face yet)
+  const handleCaptureSelfieFallback = async () => {
     if (!videoRef.current || !cameraReady || !modelsReady) return;
     setError(null);
     setIsVerifying(true);
-
     try {
-      if (hasFace) {
-        const extracted = await extractFaceDescriptor(videoRef.current);
-        if (!extracted.detected || !extracted.descriptor) {
-          setError('Wajah belum terlihat jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
-          setIsVerifying(false);
-          return;
-        }
-
-        const selfiePhoto = captureWatermarkedSelfie(
-          videoRef.current,
-          purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
-        );
-
-        const res = await api.post('/security/verify-face', {
-          descriptor: extracted.descriptor,
-          purpose,
-          pre_auth_token: preAuthToken,
-        });
-
-        if (res.data.success) {
-          setSuccessMsg(res.data.message);
-          stopCamera();
-          setTimeout(() => {
-            onVerified({
-              method: 'face',
-              security_token: res.data.data.security_token,
-              selfie_photo: selfiePhoto,
-              similarity_pct: res.data.data.similarity_pct,
-              loginData: preAuthToken ? res.data.data : undefined,
-            });
-          }, 450);
-        }
-      } else if (captureLiveSelfieFallback) {
-        const det = await detectFaceOnly(videoRef.current);
-        if (!det.detected) {
-          setError('Wajah belum terlihat jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
-          setIsVerifying(false);
-          return;
-        }
-
-        const selfiePhoto = captureWatermarkedSelfie(
-          videoRef.current,
-          purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
-        );
-
-        setSuccessMsg('Wajah terdeteksi. Foto e-KYC live berhasil diambil!');
-        stopCamera();
-        setTimeout(() => {
-          onVerified({
-            method: 'selfie_kyc',
-            selfie_photo: selfiePhoto,
-            similarity_pct: det.confidence,
-          });
-        }, 400);
+      const det = await detectFaceOnly(videoRef.current);
+      if (!det.detected) {
+        setError('Wajah belum terlihat jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
+        setIsVerifying(false);
+        return;
       }
+
+      const selfiePhoto = captureWatermarkedSelfie(
+        videoRef.current,
+        purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
+      );
+
+      setSuccessMsg('Wajah terdeteksi. Foto e-KYC live berhasil diambil!');
+      stopCamera();
+      setTimeout(() => {
+        onVerified({
+          method: 'selfie_kyc',
+          selfie_photo: selfiePhoto,
+          similarity_pct: det.confidence,
+        });
+      }, 450);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Verifikasi wajah gagal. Pastikan pemilik akun berada di depan kamera.');
+      setError(err?.message || 'Gagal mengambil foto e-KYC.');
     } finally {
       setIsVerifying(false);
     }
@@ -338,7 +432,41 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     ? 'Membuka kamera...'
     : !modelsReady
     ? statusLabel || 'Menyiapkan sistem AI wajah...'
+    : scanPhase === 'matching'
+    ? 'Mencocokkan wajah dengan database...'
+    : scanPhase === 'matched'
+    ? 'Wajah Cocok — Akses Diterima!'
+    : scanPhase === 'rejected'
+    ? 'Wajah Tidak Cocok — Memindai ulang...'
+    : scanPhase === 'paused'
+    ? 'Verifikasi Wajah Gagal (3x)'
     : guidanceText;
+
+  const ovalRingClass =
+    scanPhase === 'matched'
+      ? 'border-emerald-400 border-solid shadow-[0_0_30px_rgba(52,211,153,0.75)]'
+      : scanPhase === 'rejected' || scanPhase === 'paused'
+      ? 'border-rose-500 border-solid shadow-[0_0_25px_rgba(244,63,94,0.65)]'
+      : scanPhase === 'matching'
+      ? 'border-cyan-400 border-solid shadow-[0_0_25px_rgba(34,211,238,0.65)] animate-pulse'
+      : faceWellPositioned
+      ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
+      : faceDetected
+      ? 'border-amber-300'
+      : 'border-white/60';
+
+  const pillClass =
+    !readyForAction
+      ? 'bg-slate-900/85 text-slate-100 border-slate-700'
+      : scanPhase === 'matched'
+      ? 'bg-emerald-600/95 text-white border-emerald-400'
+      : scanPhase === 'rejected' || scanPhase === 'paused'
+      ? 'bg-rose-600/95 text-white border-rose-400'
+      : scanPhase === 'matching'
+      ? 'bg-cyan-600/95 text-white border-cyan-300'
+      : faceWellPositioned
+      ? 'bg-emerald-600/95 text-white border-emerald-400'
+      : 'bg-amber-500/95 text-white border-amber-300';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -378,7 +506,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
               }`}
             >
               <ScanFace className="w-4 h-4" />
-              <span>{hasFace ? 'Scan Wajah' : 'Selfie e-KYC Live'}</span>
+              <span>{hasFace ? 'Face ID Otomatis' : 'Selfie e-KYC Live'}</span>
             </button>
             <button
               type="button"
@@ -467,11 +595,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             <div className="space-y-3">
               <p className="text-xs text-slate-500 text-center">
                 {hasFace
-                  ? 'Posisikan wajah di tengah bingkai oval lalu klik Verifikasi Wajah.'
+                  ? 'Cukup hadapkan wajah ke kamera — sistem akan memindai & mencocokkan wajah Anda secara otomatis.'
                   : 'Posisikan wajah di tengah bingkai oval untuk foto e-KYC live pengajuan.'}
               </p>
 
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[250px] sm:max-h-[270px] w-full flex items-center justify-center border border-slate-200">
+              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[260px] sm:max-h-[280px] w-full flex items-center justify-center border border-slate-200">
                 <video
                   ref={videoRef}
                   autoPlay
@@ -481,64 +609,91 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 />
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div
-                    className={`w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed transition-colors duration-300 ${
-                      faceWellPositioned
-                        ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
-                        : faceDetected
-                        ? 'border-amber-300'
-                        : 'border-white/60'
-                    }`}
+                    className={`w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed transition-all duration-300 ${ovalRingClass}`}
                   />
                 </div>
                 <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-center">
                   <span
-                    className={`px-3 py-1 rounded-full text-[11px] font-bold backdrop-blur-md border flex items-center gap-1.5 ${
-                      !readyForAction
-                        ? 'bg-slate-900/85 text-slate-100 border-slate-700'
-                        : faceWellPositioned
-                        ? 'bg-emerald-600/95 text-white border-emerald-400'
-                        : 'bg-amber-500/95 text-white border-amber-300'
-                    }`}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold backdrop-blur-md border flex items-center gap-1.5 ${pillClass}`}
                   >
-                    {!readyForAction && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
-                    {readyForAction && faceWellPositioned && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                    {(!readyForAction || scanPhase === 'matching') && (
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    )}
+                    {scanPhase === 'matched' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                    {(scanPhase === 'rejected' || scanPhase === 'paused') && (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    )}
                     <span>{pillText}</span>
                   </span>
                 </div>
               </div>
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={startCamera}
-                  className="px-3 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
-                  title="Muat ulang kamera"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Reset</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleVerifyFace}
-                  disabled={!readyForAction || isVerifying}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
-                >
-                  {isVerifying || (!readyForAction && cameraReady) ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+              {/* Hands-free Face ID mode: NO manual verify button! */}
+              {hasFace ? (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                    <ScanFace className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      {scanPhase === 'paused'
+                        ? 'Gagal 3x — klik Coba Scan Ulang atau pakai PIN.'
+                        : scanPhase === 'matched'
+                        ? 'Identitas terkonfirmasi, mengalihkan...'
+                        : 'Pemindaian biometrik berjalan otomatis'}
+                    </span>
+                  </div>
+                  {scanPhase === 'paused' ? (
+                    <button
+                      type="button"
+                      onClick={handleRetryAutoScan}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Coba Scan Ulang</span>
+                    </button>
                   ) : (
-                    <Camera className="w-4 h-4" />
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-semibold flex items-center gap-1 shrink-0"
+                      title="Muat ulang kamera"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
                   )}
-                  <span>
-                    {isVerifying
-                      ? 'Memverifikasi Wajah...'
-                      : !readyForAction && cameraReady
-                      ? 'Menyiapkan Model AI...'
-                      : hasFace
-                      ? 'Verifikasi Wajah Sekarang'
-                      : 'Ambil Selfie e-KYC & Lanjutkan'}
-                  </span>
-                </button>
-              </div>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={startCamera}
+                    className="px-3 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
+                    title="Muat ulang kamera"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCaptureSelfieFallback}
+                    disabled={!readyForAction || isVerifying}
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
+                  >
+                    {isVerifying || (!readyForAction && cameraReady) ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Camera className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isVerifying
+                        ? 'Mengambil Foto...'
+                        : !readyForAction && cameraReady
+                        ? 'Menyiapkan Model AI...'
+                        : 'Ambil Selfie e-KYC & Lanjutkan'}
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

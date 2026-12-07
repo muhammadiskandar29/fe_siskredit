@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
+import { verifySecurityToken } from '@/lib/security';
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await getAuthenticatedUser(req);
+    const user: any = await getAuthenticatedUser(req);
     if (!user || user.role !== 'ketua_koperasi') {
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 403 });
     }
@@ -15,7 +16,22 @@ export async function POST(
     const { id } = await params;
     const loanId = parseInt(id);
     const body = await req.json();
-    const { decision, approved_nominal, approved_tenor, approval_notes, metode_pembayaran } = body;
+    const { decision, approved_nominal, approved_tenor, approval_notes, metode_pembayaran, security_token } = body;
+
+    // Enforce server-side 2FA (PIN or Biometric Face) for Ketua Koperasi authorization
+    let verifiedTag = '';
+    if (user.pin_hash || user.face_descriptor) {
+      const verified2fa = verifySecurityToken(security_token, user.id);
+      if (!verified2fa) {
+        return NextResponse.json(
+          { success: false, message: 'Otorisasi Ketua wajib dikonfirmasi dengan PIN 6-Digit atau Biometrik Wajah.' },
+          { status: 403 }
+        );
+      }
+      verifiedTag = verified2fa.method === 'face'
+        ? ' [Otorisasi 2FA: Biometrik Wajah]'
+        : ' [Otorisasi 2FA: PIN 6-Digit]';
+    }
 
     const loan = await prisma.loanApplication.findUnique({
       where: { id: loanId },
@@ -43,13 +59,13 @@ export async function POST(
       },
     });
 
-    // Create Approval Log
+    // Create Approval Log with 2FA verification audit trail
     await prisma.approvalLog.create({
       data: {
         loan_application_id: loanId,
         approver_id: user.id,
         action: isApproved ? 'approve' : 'reject',
-        notes: approval_notes,
+        notes: `${approval_notes || (isApproved ? 'Disetujui Ketua Koperasi' : 'Ditolak Ketua Koperasi')}${verifiedTag}`,
       },
     });
 

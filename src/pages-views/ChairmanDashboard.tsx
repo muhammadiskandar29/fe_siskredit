@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { LoanApplication } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { LetterPreviewModal } from '../components/LetterPreviewModal';
 import { InstallmentsModal } from '../components/InstallmentsModal';
+import { SecurityVerifyModal, SecurityVerifyResult } from '../components/SecurityVerifyModal';
+import { SecuritySetupModal } from '../components/SecuritySetupModal';
 import { 
   Award, 
   CheckCircle2, 
@@ -23,7 +26,10 @@ import {
 } from 'lucide-react';
 
 export const ChairmanDashboard: React.FC = () => {
+  const { user, refreshUser } = useAuth();
   const [loans, setLoans] = useState<LoanApplication[]>([]);
+  const [showDecisionSecurityModal, setShowDecisionSecurityModal] = useState(false);
+  const [showChairmanSetupModal, setShowChairmanSetupModal] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'pending_approval' | 'disbursement'>('pending_approval');
   const [selectedLoanForLetter, setSelectedLoanForLetter] = useState<LoanApplication | null>(null);
@@ -110,6 +116,14 @@ export const ChairmanDashboard: React.FC = () => {
     e.preventDefault();
     if (!selectedLoanForDecision) return;
 
+    // Require 2FA (PIN 6-Digit or Biometric Face) for Ketua Koperasi authorization
+    setShowDecisionSecurityModal(true);
+  };
+
+  const executeDecisionSubmit = async (secResult: SecurityVerifyResult) => {
+    if (!selectedLoanForDecision) return;
+    setShowDecisionSecurityModal(false);
+
     setIsSubmitting(true);
     try {
       const res = await api.post(`/approvals/${selectedLoanForDecision.id}/decide`, {
@@ -118,6 +132,7 @@ export const ChairmanDashboard: React.FC = () => {
         approved_tenor: approvedTenor,
         metode_pembayaran: metodePembayaran,
         approval_notes: notes,
+        security_token: secResult.security_token,
       });
 
       if (res.data.success) {
@@ -781,6 +796,34 @@ export const ChairmanDashboard: React.FC = () => {
         onClose={() => setSelectedLoanForInstallments(null)}
         loanId={selectedLoanForInstallments}
         userRole="ketua_koperasi"
+      />
+
+      {/* 2FA Authorization Gate for Chairman Approval / Rejection */}
+      <SecurityVerifyModal
+        isOpen={showDecisionSecurityModal}
+        title="Otorisasi Keamanan Ketua Koperasi"
+        subtitle={
+          decisionType === 'approved'
+            ? 'Konfirmasi PIN 6-Digit atau Scan Wajah untuk menyetujui kredit & menerbitkan e-SK.'
+            : 'Konfirmasi PIN 6-Digit atau Scan Wajah untuk menolak permohonan kredit.'
+        }
+        purpose="chairman_approval"
+        hasPin={Boolean(user?.has_pin)}
+        hasFace={Boolean(user?.has_face)}
+        onClose={() => setShowDecisionSecurityModal(false)}
+        onVerified={executeDecisionSubmit}
+        onOpenSetup={() => {
+          setShowDecisionSecurityModal(false);
+          setShowChairmanSetupModal(true);
+        }}
+      />
+
+      <SecuritySetupModal
+        isOpen={showChairmanSetupModal}
+        onClose={() => setShowChairmanSetupModal(false)}
+        hasPin={Boolean(user?.has_pin)}
+        hasFace={Boolean(user?.has_face)}
+        onUpdated={refreshUser}
       />
     </div>
   );

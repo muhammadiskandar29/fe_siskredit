@@ -14,6 +14,9 @@ export interface User {
   nama_rekening?: string;
   simpanan_wajib?: number;
   sisa_thp_persen?: number;
+  has_pin?: boolean;
+  has_face?: boolean;
+  face_enrolled_at?: string | null;
 }
 
 export interface Permission {

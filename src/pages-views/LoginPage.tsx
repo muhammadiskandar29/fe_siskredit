@@ -4,21 +4,49 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Shield, Lock, Mail, ArrowRight, Check } from 'lucide-react';
 import { UserRole } from '../types';
+import { SecurityVerifyModal, SecurityVerifyResult } from '../components/SecurityVerifyModal';
 
 export const LoginPage: React.FC = () => {
-  const { login, isLoading } = useAuth();
+  const { login, completeTwoFactorLogin, isLoading } = useAuth();
   const [selectedRole, setSelectedRole] = useState<UserRole>('petugas_simpin');
   const [email, setEmail] = useState('petugas.simpin@alazhar.org');
   const [password, setPassword] = useState('password');
   const [error, setError] = useState<string | null>(null);
 
+  // 2FA Step State
+  const [twoFaState, setTwoFaState] = useState<{
+    preAuthToken: string;
+    hasPin: boolean;
+    hasFace: boolean;
+    userName: string;
+  } | null>(null);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      await login(email, password);
+      const res = await login(email, password);
+      if (res?.requires_2fa && res.pre_auth_token) {
+        setTwoFaState({
+          preAuthToken: res.pre_auth_token,
+          hasPin: Boolean(res.methods?.pin),
+          hasFace: Boolean(res.methods?.face),
+          userName: res.user_preview?.name || email,
+        });
+      }
     } catch (err: any) {
       setError(err.response?.data?.message || 'Login gagal. Periksa kembali email dan password Anda.');
+    }
+  };
+
+  const handle2faVerified = (result: SecurityVerifyResult) => {
+    if (result.loginData?.token && result.loginData?.user) {
+      completeTwoFactorLogin({
+        token: result.loginData.token,
+        user: result.loginData.user,
+        permissions: result.loginData.permissions || [],
+      });
+      setTwoFaState(null);
     }
   };
 
@@ -67,7 +95,7 @@ export const LoginPage: React.FC = () => {
 
           <div className="pt-8 mt-8 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-2">
             <Shield className="w-4 h-4 text-emerald-500 shrink-0" />
-            <span>Terintegrasi Digital Approval &amp; e-SK Terverifikasi</span>
+            <span>Proteksi 2FA: Biometrik Wajah, PIN 6-Digit &amp; e-SK QR</span>
           </div>
         </div>
 
@@ -180,6 +208,19 @@ export const LoginPage: React.FC = () => {
         </div>
 
       </div>
+
+      {/* 2-Step Security Verification Modal (PIN / Biometric Face) */}
+      <SecurityVerifyModal
+        isOpen={Boolean(twoFaState)}
+        title="Verifikasi Keamanan Login (2FA)"
+        subtitle={twoFaState ? `Akun: ${twoFaState.userName}` : undefined}
+        purpose="login"
+        hasPin={Boolean(twoFaState?.hasPin)}
+        hasFace={Boolean(twoFaState?.hasFace)}
+        preAuthToken={twoFaState?.preAuthToken}
+        onClose={() => setTwoFaState(null)}
+        onVerified={handle2faVerified}
+      />
     </div>
   );
 };

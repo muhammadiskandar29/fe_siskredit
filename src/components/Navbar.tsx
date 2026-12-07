@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationDropdown } from './NotificationDropdown';
-import { Shield, User as UserIcon, LogOut, RefreshCw, Building2, FlaskConical } from 'lucide-react';
+import { SecuritySetupModal } from './SecuritySetupModal';
+import { Shield, ShieldCheck, User as UserIcon, LogOut, RefreshCw, Building2, FlaskConical } from 'lucide-react';
 import { UserRole } from '../types';
 
 interface Props {
@@ -14,7 +15,10 @@ interface Props {
 }
 
 export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame, setCurrentFrame }) => {
-  const { user, logout, switchRoleQuick } = useAuth();
+  const { user, logout, switchRoleQuick, refreshUser } = useAuth();
+  const [showSecurityModal, setShowSecurityModal] = useState(false);
+
+  const is2faConfigured = Boolean(user?.has_pin || user?.has_face);
 
   const getRoleLabel = (role?: UserRole) => {
     switch (role) {
@@ -143,6 +147,21 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
               </div>
             )}
 
+            {/* Security 2FA (PIN & Biometric Face) Trigger */}
+            <button
+              onClick={() => setShowSecurityModal(true)}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+                is2faConfigured
+                  ? 'bg-emerald-950/70 border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/80'
+                  : 'bg-amber-950/70 border-amber-600/70 text-amber-300 hover:bg-amber-900/80'
+              }`}
+              title="Pengaturan Keamanan Akun: PIN 6-Digit & Biometrik Wajah"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">{is2faConfigured ? '2FA Aktif' : 'Atur PIN & Wajah'}</span>
+              <span className={`w-1.5 h-1.5 rounded-full ${is2faConfigured ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
+            </button>
+
             {/* User Profile */}
             <div className="flex items-center gap-3 pl-3 border-l border-slate-800">
               <div className="w-8 h-8 rounded-full bg-emerald-950 border border-emerald-700/80 text-emerald-300 flex items-center justify-center font-bold text-xs shrink-0">
@@ -168,6 +187,13 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
           </div>
         </div>
       </div>
+      <SecuritySetupModal
+        isOpen={showSecurityModal}
+        onClose={() => setShowSecurityModal(false)}
+        hasPin={Boolean(user?.has_pin)}
+        hasFace={Boolean(user?.has_face)}
+        onUpdated={refreshUser}
+      />
     </header>
   );
 };

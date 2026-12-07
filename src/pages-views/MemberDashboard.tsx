@@ -7,6 +7,7 @@ import { LoanApplication } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { LetterPreviewModal } from '../components/LetterPreviewModal';
 import { InstallmentsModal } from '../components/InstallmentsModal';
+import { SecurityVerifyModal, SecurityVerifyResult } from '../components/SecurityVerifyModal';
 import { 
   CreditCard, 
   Send, 
@@ -37,6 +38,7 @@ export const MemberDashboard: React.FC = () => {
   const [showModal, setShowModal] = useState(false);
   const [selectedLoanForLetter, setSelectedLoanForLetter] = useState<LoanApplication | null>(null);
   const [selectedLoanForInstallments, setSelectedLoanForInstallments] = useState<number | null>(null);
+  const [showApplySecurityModal, setShowApplySecurityModal] = useState(false);
 
   // Form states - Natural Member Input
   const [nominal, setNominal] = useState<number>(10000000);
@@ -116,6 +118,13 @@ export const MemberDashboard: React.FC = () => {
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormMsg(null);
+    // Gate loan submission with live Face e-KYC / Biometric Face or 6-Digit PIN verification
+    setShowApplySecurityModal(true);
+  };
+
+  const executeApplyLoan = async (secResult: SecurityVerifyResult) => {
+    setShowApplySecurityModal(false);
     setIsSubmitting(true);
     setFormMsg(null);
 
@@ -126,6 +135,14 @@ export const MemberDashboard: React.FC = () => {
       { type: 'ktp', file_name: ktp.name, base64: ktp.base64 },
     ];
 
+    if (secResult.selfie_photo) {
+      docPayload.push({
+        type: 'selfie_kyc',
+        file_name: `selfie_ekyc_${Date.now()}.jpg`,
+        base64: secResult.selfie_photo,
+      });
+    }
+
     try {
       const res = await api.post('/loans', {
         nominal_pengajuan: nominal,
@@ -135,6 +152,7 @@ export const MemberDashboard: React.FC = () => {
         nama_rekening: namaRekening,
         sisa_thp_persen: rasioTHP,
         documents: docPayload,
+        security_token: secResult.security_token,
       });
 
       if (res.data.success) {
@@ -910,6 +928,19 @@ export const MemberDashboard: React.FC = () => {
         loanId={selectedLoanForInstallments}
         userRole="anggota"
         onRefreshParent={fetchLoans}
+      />
+
+      {/* Biometric Face / Live e-KYC & PIN Verification before submitting loan */}
+      <SecurityVerifyModal
+        isOpen={showApplySecurityModal}
+        title="Verifikasi Identitas Pengajuan Kredit"
+        subtitle="Scan wajah live (e-KYC) atau masukkan PIN 6-Digit Anda sebelum mengirim permohonan."
+        purpose="loan_application"
+        hasPin={Boolean(user?.has_pin)}
+        hasFace={Boolean(user?.has_face)}
+        captureLiveSelfieFallback={true}
+        onClose={() => setShowApplySecurityModal(false)}
+        onVerified={executeApplyLoan}
       />
     </div>
   );

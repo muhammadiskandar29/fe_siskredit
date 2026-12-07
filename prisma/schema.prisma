@@ -20,6 +20,12 @@ model User {
   no_hp                String?
   no_rekening_muamalat String?
   nama_rekening        String?
+  pin_hash             String?
+  face_descriptor      String?           @db.Text
+  face_photo           String?           @db.Text
+  face_enrolled_at     DateTime?
+  pin_attempts         Int               @default(0)
+  pin_locked_until     DateTime?
   created_at           DateTime          @default(now())
   updated_at           DateTime          @updatedAt
   loans                LoanApplication[]

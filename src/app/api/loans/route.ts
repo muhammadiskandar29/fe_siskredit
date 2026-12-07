@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
+import { verifySecurityToken } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
   try {
@@ -82,7 +83,20 @@ export async function POST(req: NextRequest) {
       sisa_thp_persen,
       simpanan_wajib,
       documents,
+      security_token,
     } = body;
+
+    // Enforce server-side 2FA (PIN or Biometric Face) if enrolled on member account
+    const authUser: any = user;
+    if (authUser.pin_hash || authUser.face_descriptor) {
+      const verified2fa = verifySecurityToken(security_token, user.id);
+      if (!verified2fa) {
+        return NextResponse.json(
+          { success: false, message: 'Verifikasi keamanan (PIN 6-Digit atau Biometrik Wajah) diperlukan sebelum mengajukan pinjaman.' },
+          { status: 403 }
+        );
+      }
+    }
 
     const count = await prisma.loanApplication.count();
     const now = new Date();
@@ -107,7 +121,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Save attached documents (if any)
+    // Save attached documents (including live selfie_kyc if captured)
     if (documents && Array.isArray(documents)) {
       for (const doc of documents) {
         if (doc && doc.base64) {
@@ -116,7 +130,7 @@ export async function POST(req: NextRequest) {
               loan_application_id: loan.id,
               document_type: doc.type || 'dokumen_pendukung',
               file_path: doc.base64,
-              original_filename: doc.name || 'document.pdf',
+              original_filename: doc.file_name || doc.name || 'document.pdf',
             },
           });
         }

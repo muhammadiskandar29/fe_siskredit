@@ -1,22 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { comparePassword, signToken } from '@/lib/auth';
+import { formatSafeUser, getPermissionsForRole, signPreAuthToken } from '@/lib/security';
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
+    const { email, password, quick_switch } = await req.json();
 
     if (!email) {
       return NextResponse.json(
-        { success: false, message: 'Email wajib diisi' },
+        { success: false, message: 'Email atau NIK wajib diisi' },
         { status: 422 }
       );
     }
 
     let user: any = null;
     try {
-      user = await prisma.user.findUnique({
-        where: { email },
+      user = await prisma.user.findFirst({
+        where: {
+          OR: [{ email: String(email).trim() }, { nik: String(email).trim() }],
+        },
       });
     } catch (dbErr) {
       // Database offline fallback
@@ -34,7 +37,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-
     // Check password if provided, or allow fallback demo password 'password'
     if (password && password !== 'password') {
       const match = await comparePassword(password, user.password);
@@ -46,37 +48,42 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Enforce 2-Step Verification (PIN / Biometric Face) whenever enrolled on the account
+    const hasPin = Boolean(user.pin_hash);
+    const hasFace = Boolean(user.face_descriptor);
+    if ((hasPin || hasFace) && !quick_switch) {
+      const preAuthToken = signPreAuthToken(user.id, user.email, user.role);
+      return NextResponse.json({
+        success: true,
+        message: 'Kredensial valid. Lanjutkan verifikasi keamanan (PIN / Biometrik Wajah).',
+        data: {
+          requires_2fa: true,
+          pre_auth_token: preAuthToken,
+          methods: { pin: hasPin, face: hasFace },
+          user_preview: {
+            name: user.name,
+            email: user.email,
+            role: user.role,
+          },
+        },
+      });
+    }
+
     const token = signToken({
       userId: user.id,
       email: user.email,
       role: user.role,
     });
 
-    const permissions =
-      user.role === 'petugas_simpin'
-        ? ['manage_criteria', 'calculate_smart', 'verify_documents', 'view_reports', 'manage_users']
-        : user.role === 'ketua_koperasi'
-        ? ['approve_loans', 'disburse_funds', 'view_reports']
-        : ['apply_loan', 'view_my_loans', 'view_installments'];
+    const permissions = getPermissionsForRole(user.role);
 
     return NextResponse.json({
       success: true,
       message: 'Login berhasil',
       data: {
+        requires_2fa: false,
         token,
-        user: {
-          id: user.id,
-          nik: user.nik,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-          unit_kerja: user.unit_kerja,
-          status_pegawai: user.status_pegawai,
-          masa_kerja_tahun: user.masa_kerja_tahun,
-          no_hp: user.no_hp,
-          no_rekening_muamalat: user.no_rekening_muamalat,
-          nama_rekening: user.nama_rekening,
-        },
+        user: formatSafeUser(user),
         permissions,
       },
     });

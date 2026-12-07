@@ -4,13 +4,22 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { api } from '../services/api';
 
+export interface LoginResult {
+  requires_2fa?: boolean;
+  pre_auth_token?: string;
+  methods?: { pin: boolean; face: boolean };
+  user_preview?: { name: string; email: string; role: UserRole };
+}
+
 interface AuthContextType {
   user: User | null;
   token: string | null;
   permissions: string[];
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password?: string) => Promise<void>;
+  login: (email: string, password?: string) => Promise<LoginResult>;
+  completeTwoFactorLogin: (data: { token: string; user: User; permissions: string[] }) => void;
+  refreshUser: () => Promise<void>;
   logout: () => void;
   switchRoleQuick: (role: UserRole) => Promise<void>;
   hasPermission: (permissionName: string) => boolean;
@@ -72,11 +81,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     fetchUser();
   }, []);
 
-  const login = async (email: string, password = 'password') => {
+  const login = async (email: string, password = 'password', quickSwitch = false): Promise<LoginResult> => {
     setIsLoading(true);
     try {
-      const res = await api.post('/auth/login', { email, password });
+      const res = await api.post('/auth/login', { email, password, quick_switch: quickSwitch });
       if (res.data.success) {
+        if (res.data.data.requires_2fa) {
+          return {
+            requires_2fa: true,
+            pre_auth_token: res.data.data.pre_auth_token,
+            methods: res.data.data.methods,
+            user_preview: res.data.data.user_preview,
+          };
+        }
         const { token, user, permissions } = res.data.data;
         localStorage.setItem('spk_token', token);
         localStorage.setItem('spk_user', JSON.stringify(user));
@@ -84,8 +101,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(user);
         setPermissions(permissions || []);
       }
+      return { requires_2fa: false };
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const completeTwoFactorLogin = (data: { token: string; user: User; permissions: string[] }) => {
+    localStorage.setItem('spk_token', data.token);
+    localStorage.setItem('spk_user', JSON.stringify(data.user));
+    setToken(data.token);
+    setUser(data.user);
+    setPermissions(data.permissions || []);
+  };
+
+  const refreshUser = async () => {
+    try {
+      const res = await api.get('/auth/user');
+      if (res.data.success) {
+        setUser(res.data.data.user);
+        setPermissions(res.data.data.permissions || []);
+        localStorage.setItem('spk_user', JSON.stringify(res.data.data.user));
+      }
+    } catch (err) {
+      console.error('Failed to refresh user', err);
     }
   };
 
@@ -103,7 +142,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (targetRole === 'petugas_simpin') email = 'petugas.simpin@alazhar.org';
     if (targetRole === 'ketua_koperasi') email = 'ketua.koperasi@alazhar.org';
 
-    await login(email, 'password');
+    await login(email, 'password', true);
   };
 
   const hasPermission = (permissionName: string): boolean => {
@@ -120,7 +159,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         permissions,
         isAuthenticated: !!token && !!user,
         isLoading,
-        login,
+        login: (email, password) => login(email, password, false),
+        completeTwoFactorLogin,
+        refreshUser,
         logout,
         switchRoleQuick,
         hasPermission,

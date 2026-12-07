@@ -14,12 +14,35 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const { descriptor, purpose, pre_auth_token } = await req.json();
+    const { descriptor, purpose, pre_auth_token, liveness } = await req.json();
 
     if (!isValidFaceDescriptor(descriptor)) {
       return NextResponse.json(
         { success: false, message: 'Wajah tidak terbaca dengan jelas. Pastikan pencahayaan cukup dan hadap lurus ke kamera.' },
         { status: 422 }
+      );
+    }
+
+    // Server-side Active Liveness enforcement (blocks static phone/printed photo spoofing)
+    const livenessValid =
+      liveness &&
+      liveness.passed === true &&
+      Array.isArray(liveness.challenges_completed) &&
+      liveness.challenges_completed.length >= 2 &&
+      typeof liveness.yaw_delta === 'number' &&
+      liveness.yaw_delta >= 0.08 &&
+      typeof liveness.mouth_delta === 'number' &&
+      liveness.mouth_delta >= 0.1 &&
+      typeof liveness.duration_ms === 'number' &&
+      liveness.duration_ms >= 600;
+
+    if (!livenessValid) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Verifikasi kehadiran gagal. Harap ikuti instruksi gerakan wajah secara langsung di depan kamera (bukan foto).',
+        },
+        { status: 403 }
       );
     }
 

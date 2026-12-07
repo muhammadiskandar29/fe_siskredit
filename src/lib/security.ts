@@ -3,8 +3,8 @@ import jwt from 'jsonwebtoken';
 const JWT_SECRET = process.env.JWT_SECRET || 'spk-koperasi-secret-key-2026-alazhar-bsd';
 
 // Euclidean distance threshold for 128-dim FaceNet / ResNet-34 embeddings
-// Strict banking-grade threshold: same person typically 0.22 - 0.45; different person > 0.55
-export const FACE_MATCH_THRESHOLD = 0.48;
+// Strict banking-grade threshold: same person typically 0.22 - 0.42; different person > 0.55
+export const FACE_MATCH_THRESHOLD = 0.45;
 export const MAX_PIN_ATTEMPTS = 5;
 export const PIN_LOCK_MINUTES = 15;
 

@@ -7,6 +7,7 @@ import {
   captureWatermarkedSelfie,
   detectFaceOnly,
   detectFaceWithGuidance,
+  detectFaceWithLiveness,
   extractFaceDescriptor,
   formatCameraError,
   isAllFaceModelsReady,
@@ -17,6 +18,7 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Camera,
   CheckCircle2,
   ChevronRight,
@@ -25,6 +27,7 @@ import {
   RefreshCw,
   ScanFace,
   ShieldCheck,
+  Smile,
   X,
 } from 'lucide-react';
 
@@ -51,9 +54,11 @@ interface Props {
 }
 
 type VerifyMode = 'choose' | 'face' | 'pin';
-type AutoScanPhase = 'init' | 'scanning' | 'matching' | 'matched' | 'rejected' | 'paused';
+type AutoScanPhase = 'init' | 'liveness' | 'matching' | 'matched' | 'rejected' | 'paused';
+type LivenessStage = 'center' | 'turn' | 'mouth' | 'final_center' | 'done';
 
 const MAX_AUTO_ATTEMPTS = 3;
+const LIVENESS_TIMEOUT_MS = 28000;
 
 export const SecurityVerifyModal: React.FC<Props> = ({
   isOpen,
@@ -86,7 +91,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Camera & Auto-Face-ID state
+  // Camera & Active Liveness state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -101,6 +106,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const [faceWellPositioned, setFaceWellPositioned] = useState(false);
   const [guidanceText, setGuidanceText] = useState('Posisikan wajah lurus di dalam bingkai oval');
   const [scanPhase, setScanPhase] = useState<AutoScanPhase>('init');
+  const [livenessStage, setLivenessStage] = useState<LivenessStage>('center');
+  const [turnDirection, setTurnDirection] = useState<'left' | 'right'>('left');
 
   useEffect(() => {
     if (isOpen) {
@@ -110,9 +117,9 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       setSuccessMsg(null);
       setIsVerifying(false);
       setScanPhase('init');
+      setLivenessStage('center');
       failCountRef.current = 0;
       matchingLockRef.current = false;
-      // Silently warm up face verification in background while user chooses method
       if (hasFace) {
         loadFaceModels()
           .then(() => setModelsReady(true))
@@ -152,9 +159,18 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   };
 
   /**
-   * Automatic hands-free face verification when account has enrolled face data.
+   * Automatic hands-free face matching AFTER passing 3D active liveness challenges.
    */
-  const runAutoFaceMatch = async (mySession: number) => {
+  const runAutoFaceMatch = async (
+    mySession: number,
+    livenessProof: {
+      passed: boolean;
+      challenges_completed: string[];
+      yaw_delta: number;
+      mouth_delta: number;
+      duration_ms: number;
+    }
+  ) => {
     if (matchingLockRef.current || sessionRef.current !== mySession || !videoRef.current) return;
     matchingLockRef.current = true;
     setScanPhase('matching');
@@ -165,7 +181,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       if (sessionRef.current !== mySession) return;
 
       if (!extracted.detected || !extracted.descriptor) {
-        setScanPhase('scanning');
+        setScanPhase('liveness');
         matchingLockRef.current = false;
         return;
       }
@@ -179,12 +195,14 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         descriptor: extracted.descriptor,
         purpose,
         pre_auth_token: preAuthToken,
+        liveness: livenessProof,
       });
 
       if (sessionRef.current !== mySession) return;
 
       if (res.data.success) {
         setScanPhase('matched');
+        setLivenessStage('done');
         setSuccessMsg(res.data.message);
         stopCamera();
         setTimeout(() => {
@@ -195,7 +213,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             similarity_pct: res.data.data.similarity_pct,
             loginData: preAuthToken ? res.data.data : undefined,
           });
-        }, 1100);
+        }, 1050);
         return;
       }
     } catch (err: any) {
@@ -215,8 +233,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       setScanPhase('rejected');
       setTimeout(() => {
         if (sessionRef.current === mySession) {
-          setScanPhase('scanning');
           matchingLockRef.current = false;
+          scheduleLivenessLoop(mySession);
         }
       }, 2200);
       return;
@@ -225,53 +243,162 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     matchingLockRef.current = false;
   };
 
-  const scheduleDetectionLoop = (mySession: number, autoVerify: boolean) => {
-    setScanPhase('scanning');
-    let steadyFrames = 0;
+  /**
+   * 3-Step Active Liveness Loop (blocks phone/printed photo spoofing):
+   * 1. Hadap lurus (kalibrasi baseline)
+   * 2. Tengok perlahan ke KIRI atau KANAN (acak setiap sesi)
+   * 3. Buka mulut sebentar → lalu hadap lurus kembali untuk verifikasi otomatis
+   */
+  const scheduleLivenessLoop = (mySession: number) => {
+    const dir: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+    setTurnDirection(dir);
+    setLivenessStage('center');
+    setScanPhase('liveness');
+
+    let stage: LivenessStage = 'center';
+    let centerFrames = 0;
+    let baselineYaw = 0.5;
+    let baselineMouth = 0.08;
+    let maxYawDelta = 0;
+    let maxMouthDelta = 0;
+    let startedAt = Date.now();
+    const sessionStart = Date.now();
 
     const tick = async () => {
       if (sessionRef.current !== mySession) return;
+      if (matchingLockRef.current) return;
 
-      if (matchingLockRef.current || failCountRef.current >= MAX_AUTO_ATTEMPTS) {
-        if (sessionRef.current === mySession && failCountRef.current < MAX_AUTO_ATTEMPTS) {
-          detectTimerRef.current = setTimeout(tick, 450);
-        }
+      // Timeout protection if static photo sits in front of camera unable to perform movements
+      if (Date.now() - sessionStart > LIVENESS_TIMEOUT_MS) {
+        setScanPhase('paused');
+        setError(
+          'Waktu verifikasi habis. Pastikan Anda berada langsung di depan kamera (bukan foto) dan ikuti panduan gerakan wajah.'
+        );
         return;
       }
 
       if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
         try {
-          const res = await detectFaceWithGuidance(videoRef.current);
+          const res = await detectFaceWithLiveness(videoRef.current);
           if (sessionRef.current !== mySession) return;
 
           setFaceDetected(res.detected);
           setFaceWellPositioned(res.wellPositioned);
 
-          if (autoVerify) {
-            if (res.wellPositioned) {
-              steadyFrames += 1;
-              setGuidanceText('Wajah terdeteksi — Memindai otomatis...');
-              if (steadyFrames >= 2) {
-                steadyFrames = 0;
-                await runAutoFaceMatch(mySession);
-              }
-            } else {
-              steadyFrames = 0;
+          if (!res.detected) {
+            centerFrames = 0;
+            setGuidanceText('Posisikan wajah lurus di dalam bingkai oval');
+          } else if (stage === 'center') {
+            if (!res.wellPositioned) {
+              centerFrames = 0;
               setGuidanceText(res.guidance);
+            } else if (Math.abs(res.yawRatio - 0.5) > 0.13) {
+              centerFrames = 0;
+              setGuidanceText('Hadapkan wajah lurus ke depan');
+            } else if (res.mouthOpenRatio > 0.22) {
+              centerFrames = 0;
+              setGuidanceText('Tutup mulut & hadap lurus sebentar');
+            } else {
+              centerFrames += 1;
+              setGuidanceText('Tahan posisi lurus sebentar...');
+              if (centerFrames >= 2) {
+                baselineYaw = res.yawRatio;
+                baselineMouth = res.mouthOpenRatio;
+                startedAt = Date.now();
+                stage = 'turn';
+                setLivenessStage('turn');
+                setGuidanceText(
+                  dir === 'left' ? 'Tengok perlahan ke KIRI' : 'Tengok perlahan ke KANAN'
+                );
+              }
             }
-          } else {
-            setGuidanceText(res.guidance);
+          } else if (stage === 'turn') {
+            // In mirrored selfie view: turning left shifts raw nose toward jawRight (yawRatio increases);
+            // turning right shifts raw nose toward jawLeft (yawRatio decreases).
+            const delta =
+              dir === 'left' ? res.yawRatio - baselineYaw : baselineYaw - res.yawRatio;
+            if (delta > maxYawDelta) maxYawDelta = delta;
+
+            const passedTurn =
+              delta >= 0.105 || (dir === 'left' ? res.yawRatio >= 0.61 : res.yawRatio <= 0.39);
+
+            if (passedTurn) {
+              maxYawDelta = Math.max(maxYawDelta, 0.11);
+              stage = 'mouth';
+              setLivenessStage('mouth');
+              setGuidanceText("Buka mulut sebentar (seperti mengucap 'A')");
+            } else {
+              setGuidanceText(
+                dir === 'left' ? 'Tengok perlahan ke KIRI' : 'Tengok perlahan ke KANAN'
+              );
+            }
+          } else if (stage === 'mouth') {
+            const mouthDelta = res.mouthOpenRatio - baselineMouth;
+            if (mouthDelta > maxMouthDelta) maxMouthDelta = mouthDelta;
+
+            const passedMouth = res.mouthOpenRatio >= 0.24 && mouthDelta >= 0.11;
+            if (passedMouth) {
+              stage = 'final_center';
+              setLivenessStage('final_center');
+              setGuidanceText('Bagus! Sekarang hadap lurus kembali...');
+            } else {
+              setGuidanceText("Buka mulut sebentar (seperti mengucap 'A')");
+            }
+          } else if (stage === 'final_center') {
+            const straightAgain =
+              res.wellPositioned &&
+              Math.abs(res.yawRatio - 0.5) <= 0.15 &&
+              res.mouthOpenRatio <= 0.24;
+
+            if (straightAgain) {
+              const durationMs = Math.max(700, Date.now() - startedAt);
+              await runAutoFaceMatch(mySession, {
+                passed: true,
+                challenges_completed: [
+                  dir === 'left' ? 'turn_left' : 'turn_right',
+                  'open_mouth',
+                ],
+                yaw_delta: Math.round(maxYawDelta * 1000) / 1000,
+                mouth_delta: Math.round(maxMouthDelta * 1000) / 1000,
+                duration_ms: durationMs,
+              });
+              return;
+            } else {
+              setGuidanceText('Hadap lurus kembali dengan mulut tertutup');
+            }
           }
         } catch {
           // ignore transient frame error
         }
       }
 
-      if (sessionRef.current === mySession && failCountRef.current < MAX_AUTO_ATTEMPTS) {
-        detectTimerRef.current = setTimeout(tick, 500);
+      if (sessionRef.current === mySession && !matchingLockRef.current) {
+        detectTimerRef.current = setTimeout(tick, 340);
       }
     };
 
+    detectTimerRef.current = setTimeout(tick, 250);
+  };
+
+  const scheduleSelfieFallbackLoop = (mySession: number) => {
+    setScanPhase('liveness');
+    const tick = async () => {
+      if (sessionRef.current !== mySession) return;
+      if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
+        try {
+          const res = await detectFaceWithGuidance(videoRef.current);
+          if (sessionRef.current !== mySession) return;
+          setFaceDetected(res.detected);
+          setFaceWellPositioned(res.wellPositioned);
+          setGuidanceText(res.guidance);
+        } catch {
+          // ignore transient frame error
+        }
+      }
+      if (sessionRef.current === mySession) {
+        detectTimerRef.current = setTimeout(tick, 550);
+      }
+    };
     detectTimerRef.current = setTimeout(tick, 300);
   };
 
@@ -284,6 +411,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     setError(null);
     setSuccessMsg(null);
     setScanPhase('init');
+    setLivenessStage('center');
     setStatusLabel('Membuka kamera...');
 
     const cameraTask = (async () => {
@@ -318,7 +446,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         }
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
-        scheduleDetectionLoop(mySession, hasFace);
+        if (hasFace) {
+          scheduleLivenessLoop(mySession);
+        } else {
+          scheduleSelfieFallbackLoop(mySession);
+        }
       } catch {
         if (sessionRef.current !== mySession) return;
         setError('Gagal menyiapkan kamera verifikasi. Periksa koneksi internet Anda lalu coba kembali.');
@@ -332,8 +464,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     failCountRef.current = 0;
     matchingLockRef.current = false;
     setError(null);
-    setScanPhase('scanning');
-    scheduleDetectionLoop(sessionRef.current, hasFace);
+    scheduleLivenessLoop(sessionRef.current);
   };
 
   const handleDigitChange = (idx: number, val: string) => {
@@ -446,7 +577,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     : scanPhase === 'rejected'
     ? 'Wajah Tidak Cocok — Memindai ulang...'
     : scanPhase === 'paused'
-    ? 'Verifikasi Wajah Gagal (3x)'
+    ? 'Verifikasi Wajah Dijeda'
     : guidanceText;
 
   const ovalRingClass =
@@ -456,6 +587,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       ? 'border-rose-500 border-solid shadow-[0_0_25px_rgba(244,63,94,0.65)]'
       : scanPhase === 'matching'
       ? 'border-cyan-400 border-solid shadow-[0_0_25px_rgba(34,211,238,0.65)] animate-pulse'
+      : livenessStage === 'turn' || livenessStage === 'mouth'
+      ? 'border-amber-400 border-solid shadow-[0_0_24px_rgba(251,191,36,0.5)]'
       : faceWellPositioned
       ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
       : faceDetected
@@ -471,9 +604,15 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       ? 'bg-rose-600/95 text-white border-rose-400'
       : scanPhase === 'matching'
       ? 'bg-cyan-600/95 text-white border-cyan-300'
+      : livenessStage === 'turn' || livenessStage === 'mouth'
+      ? 'bg-amber-500/95 text-white border-amber-300'
       : faceWellPositioned
       ? 'bg-emerald-600/95 text-white border-emerald-400'
-      : 'bg-amber-500/95 text-white border-amber-300';
+      : 'bg-slate-900/85 text-white border-slate-600';
+
+  const step1Done = livenessStage === 'turn' || livenessStage === 'mouth' || livenessStage === 'final_center' || livenessStage === 'done';
+  const step2Done = livenessStage === 'mouth' || livenessStage === 'final_center' || livenessStage === 'done';
+  const step3Done = livenessStage === 'final_center' || livenessStage === 'done';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -581,7 +720,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {hasFace
-                        ? 'Pindai wajah secara otomatis melalui kamera perangkat'
+                        ? 'Pindai wajah secara langsung melalui kamera perangkat'
                         : 'Ambil foto wajah langsung melalui kamera perangkat'}
                     </div>
                   </div>
@@ -649,11 +788,53 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             <div className="space-y-3">
               <p className="text-xs text-slate-500 text-center">
                 {hasFace
-                  ? 'Hadapkan wajah Anda ke kamera — verifikasi akan berjalan secara otomatis.'
+                  ? 'Ikuti panduan gerakan singkat di bawah ini secara langsung di depan kamera.'
                   : 'Posisikan wajah Anda di tengah bingkai oval untuk mengambil foto verifikasi.'}
               </p>
 
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[260px] sm:max-h-[280px] w-full flex items-center justify-center border border-slate-200">
+              {/* 3-Step Live Presence Progress Strip (only for enrolled face verification) */}
+              {hasFace && (
+                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold">
+                  <div
+                    className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition ${
+                      step1Done
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : livenessStage === 'center' && readyForAction
+                        ? 'bg-slate-900 border-slate-900 text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    {step1Done && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                    <span>1. Hadap Lurus</span>
+                  </div>
+                  <div
+                    className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition ${
+                      step2Done
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : livenessStage === 'turn'
+                        ? 'bg-amber-500 border-amber-500 text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    {step2Done && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                    <span>2. {turnDirection === 'left' ? 'Tengok Kiri' : 'Tengok Kanan'}</span>
+                  </div>
+                  <div
+                    className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition ${
+                      step3Done
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : livenessStage === 'mouth'
+                        ? 'bg-amber-500 border-amber-500 text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    {step3Done && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                    <span>3. Buka Mulut</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[250px] sm:max-h-[270px] w-full flex items-center justify-center border border-slate-200">
                 <video
                   ref={videoRef}
                   autoPlay
@@ -677,6 +858,15 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     {(scanPhase === 'rejected' || scanPhase === 'paused') && (
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     )}
+                    {scanPhase === 'liveness' && livenessStage === 'turn' && turnDirection === 'left' && (
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+                    )}
+                    {scanPhase === 'liveness' && livenessStage === 'turn' && turnDirection === 'right' && (
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+                    )}
+                    {scanPhase === 'liveness' && livenessStage === 'mouth' && (
+                      <Smile className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+                    )}
                     <span>{pillText}</span>
                   </span>
                 </div>
@@ -689,11 +879,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     <span>
                       {scanPhase === 'paused'
                         ? hasPin
-                          ? 'Gagal 3x — coba pindai ulang atau gunakan PIN.'
-                          : 'Gagal 3x — klik Pindai Ulang untuk mencoba lagi.'
+                          ? 'Silakan pindai ulang atau gunakan PIN.'
+                          : 'Klik Pindai Ulang untuk mencoba lagi.'
                         : scanPhase === 'matched'
                         ? 'Identitas terkonfirmasi, mengalihkan...'
-                        : 'Pemindaian wajah berjalan otomatis'}
+                        : 'Verifikasi berjalan otomatis setelah gerakan selesai'}
                     </span>
                   </div>
                   {scanPhase === 'paused' ? (

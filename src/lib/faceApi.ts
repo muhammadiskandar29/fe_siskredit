@@ -187,10 +187,114 @@ export interface FaceGuidanceResult {
   guidance: string;
 }
 
+export interface FaceLivenessMetrics {
+  detected: boolean;
+  wellPositioned: boolean;
+  confidence: number;
+  guidance: string;
+  /** Normalized 3D nose-to-jaw horizontal ratio: ~0.50 straight, >0.60 turned left (mirror), <0.40 turned right (mirror) */
+  yawRatio: number;
+  /** Inner-lip vertical opening divided by mouth width: ~0.04-0.14 closed, >0.26 open */
+  mouthOpenRatio: number;
+  /** Average Eye Aspect Ratio (EAR) */
+  eyeAspectRatio: number;
+}
+
 export interface FaceExtractionResult {
   detected: boolean;
   confidence: number;
   descriptor: number[] | null;
+}
+
+function ptDist(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/**
+ * Detects face + 68 facial landmarks in real time to verify genuine 3D live presence
+ * (head turn yaw & mouth movement), preventing static photo / phone-screen spoofing.
+ */
+export async function detectFaceWithLiveness(
+  videoEl: HTMLVideoElement
+): Promise<FaceLivenessMetrics> {
+  const empty: FaceLivenessMetrics = {
+    detected: false,
+    wellPositioned: false,
+    confidence: 0,
+    guidance: 'Posisikan wajah lurus di dalam bingkai oval',
+    yawRatio: 0.5,
+    mouthOpenRatio: 0,
+    eyeAspectRatio: 0.3,
+  };
+
+  if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
+    return empty;
+  }
+
+  const faceapi = await loadDetectorModels();
+  if (!faceapi) {
+    return { ...empty, guidance: 'Menyiapkan verifikasi wajah...' };
+  }
+
+  const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.38 });
+  const res = await faceapi.detectSingleFace(videoEl, options).withFaceLandmarks(true);
+
+  if (!res || !res.detection || !res.landmarks) {
+    return empty;
+  }
+
+  const vw = videoEl.videoWidth || 640;
+  const vh = videoEl.videoHeight || 480;
+  const box = res.detection.box;
+  const widthRatio = box.width / vw;
+  const centerX = (box.x + box.width / 2) / vw;
+  const centerY = (box.y + box.height / 2) / vh;
+  const confidence = Math.round(res.detection.score * 100);
+
+  const pts: Array<{ x: number; y: number }> = res.landmarks.positions;
+
+  // 1. 3D Head Yaw Ratio: nose tip (30) relative to left jaw edge (0) and right jaw edge (16)
+  const jawLeft = pts[0];
+  const jawRight = pts[16];
+  const noseTip = pts[30];
+  const jawSpan = Math.max(1, jawRight.x - jawLeft.x);
+  const yawRatio = (noseTip.x - jawLeft.x) / jawSpan;
+
+  // 2. Mouth Aspect Ratio (MAR): inner lip opening (62-66) & outer lip (51-57) vs mouth width (48-54)
+  const mouthWidth = Math.max(1, ptDist(pts[48], pts[54]));
+  const innerLipOpen = ptDist(pts[62], pts[66]);
+  const outerLipOpen = ptDist(pts[51], pts[57]);
+  // Use inner opening primarily; blend small outer signal for low-res webcams
+  const mouthOpenRatio = Math.max(innerLipOpen / mouthWidth, (outerLipOpen / mouthWidth) - 0.28);
+
+  // 3. Eye Aspect Ratio (EAR)
+  const leftEar = (ptDist(pts[37], pts[41]) + ptDist(pts[38], pts[40])) / (2 * Math.max(1, ptDist(pts[36], pts[39])));
+  const rightEar = (ptDist(pts[43], pts[47]) + ptDist(pts[44], pts[46])) / (2 * Math.max(1, ptDist(pts[42], pts[45])));
+  const eyeAspectRatio = (leftEar + rightEar) / 2;
+
+  let wellPositioned = true;
+  let guidance = 'Posisi wajah sudah pas';
+
+  if (widthRatio < 0.17) {
+    wellPositioned = false;
+    guidance = 'Dekatkan wajah sedikit ke kamera';
+  } else if (widthRatio > 0.78) {
+    wellPositioned = false;
+    guidance = 'Jauhkan wajah sedikit dari kamera';
+  } else if (Math.abs(centerX - 0.5) > 0.25 || Math.abs(centerY - 0.5) > 0.26) {
+    wellPositioned = false;
+    guidance = 'Geser wajah ke tengah bingkai oval';
+  }
+
+  return {
+    detected: true,
+    wellPositioned,
+    confidence,
+    guidance,
+    yawRatio,
+    mouthOpenRatio: Math.max(0, mouthOpenRatio),
+    eyeAspectRatio,
+  };
 }
 
 /**

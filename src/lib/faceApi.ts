@@ -18,7 +18,6 @@ async function initFaceApiEngine(onProgress?: (msg: string) => void): Promise<an
     throw new Error('Modul AI wajah gagal dimuat di browser.');
   }
 
-  // Safely initialize TensorFlow.js backend: prefer WebGL, fallback to CPU so it never hangs
   if (faceapi.tf) {
     try {
       const current = faceapi.tf.getBackend?.();
@@ -35,7 +34,7 @@ async function initFaceApiEngine(onProgress?: (msg: string) => void): Promise<an
         await faceapi.tf.setBackend('cpu');
         await faceapi.tf.ready();
       } catch {
-        // Proceed with whatever default backend is active
+        // Proceed with default backend
       }
     }
   }
@@ -44,10 +43,6 @@ async function initFaceApiEngine(onProgress?: (msg: string) => void): Promise<an
   return faceapi;
 }
 
-/**
- * Loads only the lightweight detector + 68-tiny landmarks (~270 KB)
- * so live face detection feedback works almost immediately.
- */
 export async function loadDetectorModels(onProgress?: (msg: string) => void): Promise<any> {
   if (typeof window === 'undefined') return null;
   if (detectorLoaded && faceApiModule) return faceApiModule;
@@ -56,7 +51,7 @@ export async function loadDetectorModels(onProgress?: (msg: string) => void): Pr
   detectorPromise = (async () => {
     const faceapi = await initFaceApiEngine(onProgress);
     const MODEL_URL = '/models';
-    onProgress?.('Memuat detektor wajah (1/2)...');
+    onProgress?.('Menyiapkan detektor wajah...');
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
       faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
@@ -74,7 +69,7 @@ export async function loadDetectorModels(onProgress?: (msg: string) => void): Pr
 }
 
 /**
- * Loads all 3 models including the 128-dim FaceRecognitionNet (~6.4 MB).
+ * Loads all 3 models cleanly in parallel without competing inference loops.
  */
 export async function loadFaceModels(onProgress?: (msg: string) => void): Promise<any> {
   if (typeof window === 'undefined') return null;
@@ -82,10 +77,15 @@ export async function loadFaceModels(onProgress?: (msg: string) => void): Promis
   if (allModelsPromise) return allModelsPromise;
 
   allModelsPromise = (async () => {
-    const faceapi = await loadDetectorModels(onProgress);
+    const faceapi = await initFaceApiEngine(onProgress);
     const MODEL_URL = '/models';
-    onProgress?.('Memuat model biometrik 128-vektor (2/2)...');
-    await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+    onProgress?.('Menyiapkan model biometrik (unduh 1x saja)...');
+    await Promise.all([
+      detectorLoaded ? Promise.resolve() : faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      detectorLoaded ? Promise.resolve() : faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+    ]);
+    detectorLoaded = true;
     allModelsLoaded = true;
     return faceapi;
   })();
@@ -102,9 +102,6 @@ export function isAllFaceModelsReady(): boolean {
   return allModelsLoaded && Boolean(faceApiModule);
 }
 
-/**
- * Requests webcam stream with automatic fallback for laptop/mobile cameras.
- */
 export async function requestWebcamStream(): Promise<MediaStream> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     throw new Error(
@@ -122,7 +119,6 @@ export async function requestWebcamStream(): Promise<MediaStream> {
       audio: false,
     });
   } catch (firstErr: any) {
-    // Fallback to generic video: true for webcams that reject facingMode/resolution constraints
     if (
       firstErr?.name === 'OverconstrainedError' ||
       firstErr?.name === 'ConstraintNotSatisfiedError' ||
@@ -137,9 +133,6 @@ export async function requestWebcamStream(): Promise<MediaStream> {
   }
 }
 
-/**
- * Attaches stream to HTMLVideoElement and ensures frames are actually playing.
- */
 export async function attachAndPlayVideo(
   videoEl: HTMLVideoElement,
   stream: MediaStream
@@ -163,14 +156,13 @@ export async function attachAndPlayVideo(
     };
     videoEl.addEventListener('loadedmetadata', done);
     videoEl.addEventListener('canplay', done);
-    // Safety fallback so promise never hangs indefinitely
     setTimeout(done, 2500);
   });
 
   try {
     await videoEl.play();
   } catch {
-    // Some browsers autoplay via autoPlay attribute even if play() rejects with AbortError
+    // autoPlay handles playback even if play() rejects with AbortError
   }
 }
 
@@ -183,9 +175,16 @@ export function formatCameraError(err: any): string {
     return 'Perangkat kamera tidak ditemukan di HP/Laptop Anda.';
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Kamera sedang digunakan oleh aplikasi atau tab browser lain. Tutup aplikasi/tab lain yang memakai kamera lalu klik Reset Kamera.';
+    return 'Kamera sedang digunakan oleh aplikasi atau tab browser lain. Tutup tab/aplikasi lain yang memakai kamera lalu klik Reset Kamera.';
   }
   return err?.message || 'Kamera tidak dapat diakses. Pastikan izin kamera pada browser sudah diaktifkan.';
+}
+
+export interface FaceGuidanceResult {
+  detected: boolean;
+  wellPositioned: boolean;
+  confidence: number;
+  guidance: string;
 }
 
 export interface FaceExtractionResult {
@@ -194,19 +193,88 @@ export interface FaceExtractionResult {
   descriptor: number[] | null;
 }
 
+/**
+ * Detects face and gives clear human instructions (distance & centering)
+ * instead of confusing raw neural-network percentages.
+ */
+export async function detectFaceWithGuidance(
+  videoEl: HTMLVideoElement
+): Promise<FaceGuidanceResult> {
+  if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
+    return {
+      detected: false,
+      wellPositioned: false,
+      confidence: 0,
+      guidance: 'Arahkan wajah ke dalam bingkai oval',
+    };
+  }
+  const faceapi = await loadDetectorModels();
+  if (!faceapi) {
+    return {
+      detected: false,
+      wellPositioned: false,
+      confidence: 0,
+      guidance: 'Menyiapkan detektor wajah...',
+    };
+  }
+
+  const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 });
+  const det = await faceapi.detectSingleFace(videoEl, options);
+  if (!det) {
+    return {
+      detected: false,
+      wellPositioned: false,
+      confidence: 0,
+      guidance: 'Posisikan wajah lurus di dalam bingkai oval',
+    };
+  }
+
+  const vw = videoEl.videoWidth || 640;
+  const vh = videoEl.videoHeight || 480;
+  const box = det.box;
+  const widthRatio = box.width / vw;
+  const centerX = (box.x + box.width / 2) / vw;
+  const centerY = (box.y + box.height / 2) / vh;
+  const confidence = Math.round(det.score * 100);
+
+  if (widthRatio < 0.17) {
+    return {
+      detected: true,
+      wellPositioned: false,
+      confidence,
+      guidance: 'Dekatkan wajah sedikit ke kamera',
+    };
+  }
+  if (widthRatio > 0.78) {
+    return {
+      detected: true,
+      wellPositioned: false,
+      confidence,
+      guidance: 'Jauhkan wajah sedikit dari kamera',
+    };
+  }
+  if (Math.abs(centerX - 0.5) > 0.24 || Math.abs(centerY - 0.5) > 0.25) {
+    return {
+      detected: true,
+      wellPositioned: false,
+      confidence,
+      guidance: 'Geser wajah ke tengah bingkai oval',
+    };
+  }
+
+  return {
+    detected: true,
+    wellPositioned: true,
+    confidence,
+    guidance: 'Wajah Terdeteksi Pas — Klik Tombol di Bawah!',
+  };
+}
+
 export async function detectFaceOnly(
   videoEl: HTMLVideoElement
 ): Promise<{ detected: boolean; confidence: number }> {
-  if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
-    return { detected: false, confidence: 0 };
-  }
-  const faceapi = await loadDetectorModels();
-  if (!faceapi) return { detected: false, confidence: 0 };
-
-  const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 });
-  const det = await faceapi.detectSingleFace(videoEl, options);
-  if (!det) return { detected: false, confidence: 0 };
-  return { detected: true, confidence: Math.round(det.score * 100) };
+  const res = await detectFaceWithGuidance(videoEl);
+  return { detected: res.detected, confidence: res.confidence };
 }
 
 export async function extractFaceDescriptor(
@@ -218,7 +286,7 @@ export async function extractFaceDescriptor(
   const faceapi = await loadFaceModels();
   if (!faceapi) return { detected: false, confidence: 0, descriptor: null };
 
-  const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 });
+  const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 });
   const result = await faceapi
     .detectSingleFace(videoEl, options)
     .withFaceLandmarks(true)
@@ -247,13 +315,11 @@ export function captureWatermarkedSelfie(
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Mirror horizontally like a natural selfie preview
   ctx.save();
   ctx.scale(-1, 1);
   ctx.drawImage(videoEl, -w, 0, w, h);
   ctx.restore();
 
-  // Bottom security timestamp watermark
   const now = new Date();
   const stamp = now.toLocaleString('id-ID', {
     day: '2-digit',

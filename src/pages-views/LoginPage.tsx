@@ -17,10 +17,11 @@ import {
 import { SecurityVerifyModal, SecurityVerifyResult } from '../components/SecurityVerifyModal';
 
 export const LoginPage: React.FC = () => {
-  const { login, completeTwoFactorLogin, isLoading } = useAuth();
+  const { login, completeTwoFactorLogin } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [twoFaState, setTwoFaState] = useState<{
@@ -37,6 +38,7 @@ export const LoginPage: React.FC = () => {
       setError('Mohon masukkan Email/NIK dan kata sandi Anda.');
       return;
     }
+    setIsSubmitting(true);
     try {
       const res = await login(email.trim(), password);
       if (res?.requires_2fa && res.pre_auth_token) {
@@ -49,6 +51,8 @@ export const LoginPage: React.FC = () => {
       }
     } catch (err: any) {
       setError(err.response?.data?.message || 'Login gagal. Periksa kembali Email/NIK dan kata sandi Anda.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -187,10 +191,10 @@ export const LoginPage: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={isSubmitting}
                 className="w-full h-11 mt-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
-                {isLoading ? (
+                {isSubmitting ? (
                   <span>Memverifikasi Akun...</span>
                 ) : (
                   <>

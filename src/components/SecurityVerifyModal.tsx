@@ -6,6 +6,7 @@ import {
   attachAndPlayVideo,
   captureWatermarkedSelfie,
   detectFaceOnly,
+  detectFaceWithGuidance,
   extractFaceDescriptor,
   formatCameraError,
   isAllFaceModelsReady,
@@ -75,11 +76,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const sessionRef = useRef(0);
 
   const [cameraReady, setCameraReady] = useState(false);
-  const [detectorReady, setDetectorReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(() => isAllFaceModelsReady());
   const [statusLabel, setStatusLabel] = useState('Membuka kamera...');
   const [faceDetected, setFaceDetected] = useState(false);
-  const [faceConfidence, setFaceConfidence] = useState(0);
+  const [faceWellPositioned, setFaceWellPositioned] = useState(false);
+  const [guidanceText, setGuidanceText] = useState('Arahkan wajah lurus ke dalam bingkai oval');
 
   useEffect(() => {
     if (isOpen) {
@@ -88,6 +89,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       setError(null);
       setSuccessMsg(null);
       setIsVerifying(false);
+      if (hasFace) {
+        loadFaceModels()
+          .then(() => setModelsReady(true))
+          .catch(() => {});
+      }
     } else {
       stopCamera();
     }
@@ -117,7 +123,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     }
     setCameraReady(false);
     setFaceDetected(false);
-    setFaceConfidence(0);
+    setFaceWellPositioned(false);
   };
 
   const scheduleDetectionLoop = (mySession: number) => {
@@ -125,19 +131,20 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       if (sessionRef.current !== mySession) return;
       if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
         try {
-          const res = await detectFaceOnly(videoRef.current);
+          const res = await detectFaceWithGuidance(videoRef.current);
           if (sessionRef.current !== mySession) return;
           setFaceDetected(res.detected);
-          setFaceConfidence(res.confidence);
+          setFaceWellPositioned(res.wellPositioned);
+          setGuidanceText(res.guidance);
         } catch {
           // ignore transient frame error
         }
       }
       if (sessionRef.current === mySession) {
-        detectTimerRef.current = setTimeout(tick, 650);
+        detectTimerRef.current = setTimeout(tick, 600);
       }
     };
-    detectTimerRef.current = setTimeout(tick, 350);
+    detectTimerRef.current = setTimeout(tick, 250);
   };
 
   const startCamera = async () => {
@@ -147,7 +154,6 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     setError(null);
     setStatusLabel('Membuka kamera...');
 
-    // 1. Open webcam immediately without waiting for AI models
     const cameraTask = (async () => {
       try {
         const stream = await requestWebcamStream();
@@ -167,27 +173,20 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       }
     })();
 
-    // 2. Load lightweight detector first, then full recognition model (if needed)
     const modelTask = (async () => {
       try {
-        await loadDetectorModels((progress) => {
-          if (sessionRef.current === mySession) setStatusLabel(progress);
-        });
-        if (sessionRef.current !== mySession) return;
-        setDetectorReady(true);
-        scheduleDetectionLoop(mySession);
-
-        // If only live selfie e-KYC fallback (no enrolled face), detector is already enough!
         if (!hasFace && captureLiveSelfieFallback) {
-          setModelsReady(true);
-          return;
+          await loadDetectorModels((progress) => {
+            if (sessionRef.current === mySession) setStatusLabel(progress);
+          });
+        } else {
+          await loadFaceModels((progress) => {
+            if (sessionRef.current === mySession) setStatusLabel(progress);
+          });
         }
-
-        await loadFaceModels((progress) => {
-          if (sessionRef.current === mySession) setStatusLabel(progress);
-        });
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
+        scheduleDetectionLoop(mySession);
       } catch (err: any) {
         if (sessionRef.current !== mySession) return;
         setError(
@@ -262,7 +261,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   };
 
   const handleVerifyFace = async () => {
-    if (!videoRef.current || !cameraReady || (!modelsReady && hasFace)) return;
+    if (!videoRef.current || !cameraReady || !modelsReady) return;
     setError(null);
     setIsVerifying(true);
 
@@ -270,7 +269,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       if (hasFace) {
         const extracted = await extractFaceDescriptor(videoRef.current);
         if (!extracted.detected || !extracted.descriptor) {
-          setError('Wajah tidak terdeteksi jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
+          setError('Wajah belum terlihat jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
           setIsVerifying(false);
           return;
         }
@@ -302,7 +301,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       } else if (captureLiveSelfieFallback) {
         const det = await detectFaceOnly(videoRef.current);
         if (!det.detected) {
-          setError('Wajah tidak terdeteksi jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
+          setError('Wajah belum terlihat jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
           setIsVerifying(false);
           return;
         }
@@ -312,7 +311,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
           purpose === 'loan_application' ? 'e-KYC PENGAJUAN' : 'VERIFIKASI WAJAH'
         );
 
-        setSuccessMsg(`Wajah terdeteksi (${det.confidence}%). Foto e-KYC live berhasil diambil!`);
+        setSuccessMsg('Wajah terdeteksi. Foto e-KYC live berhasil diambil!');
         stopCamera();
         setTimeout(() => {
           onVerified({
@@ -333,17 +332,13 @@ export const SecurityVerifyModal: React.FC<Props> = ({
 
   const showPinTab = hasPin;
   const showFaceTab = hasFace || captureLiveSelfieFallback;
-  const readyForAction = cameraReady && (hasFace ? modelsReady : detectorReady);
+  const readyForAction = cameraReady && modelsReady;
 
   const pillText = !cameraReady
     ? 'Membuka kamera...'
-    : !readyForAction
-    ? detectorReady && faceDetected
-      ? `Wajah terdeteksi (${faceConfidence}%) • Menyiapkan AI...`
-      : statusLabel || 'Menyiapkan AI wajah...'
-    : faceDetected
-    ? `✓ Wajah Terdeteksi (${faceConfidence}%)`
-    : 'Arahkan wajah lurus ke dalam bingkai';
+    : !modelsReady
+    ? statusLabel || 'Menyiapkan sistem AI wajah...'
+    : guidanceText;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -469,14 +464,14 @@ export const SecurityVerifyModal: React.FC<Props> = ({
               </button>
             </form>
           ) : (
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               <p className="text-xs text-slate-500 text-center">
                 {hasFace
-                  ? 'Hadapkan wajah Anda ke kamera untuk dicocokkan dengan data biometrik akun.'
-                  : 'Ambil foto wajah live dari kamera sebagai bukti verifikasi e-KYC pengajuan pinjaman.'}
+                  ? 'Posisikan wajah di tengah bingkai oval lalu klik Verifikasi Wajah.'
+                  : 'Posisikan wajah di tengah bingkai oval untuk foto e-KYC live pengajuan.'}
               </p>
 
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[260px] sm:max-h-[280px] w-full flex items-center justify-center border border-slate-200">
+              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[250px] sm:max-h-[270px] w-full flex items-center justify-center border border-slate-200">
                 <video
                   ref={videoRef}
                   autoPlay
@@ -487,7 +482,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div
                     className={`w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed transition-colors duration-300 ${
-                      faceDetected ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]' : 'border-white/60'
+                      faceWellPositioned
+                        ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
+                        : faceDetected
+                        ? 'border-amber-300'
+                        : 'border-white/60'
                     }`}
                   />
                 </div>
@@ -496,12 +495,13 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     className={`px-3 py-1 rounded-full text-[11px] font-bold backdrop-blur-md border flex items-center gap-1.5 ${
                       !readyForAction
                         ? 'bg-slate-900/85 text-slate-100 border-slate-700'
-                        : faceDetected
-                        ? 'bg-emerald-600/90 text-white border-emerald-400'
-                        : 'bg-amber-500/90 text-white border-amber-300'
+                        : faceWellPositioned
+                        ? 'bg-emerald-600/95 text-white border-emerald-400'
+                        : 'bg-amber-500/95 text-white border-amber-300'
                     }`}
                   >
                     {!readyForAction && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+                    {readyForAction && faceWellPositioned && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
                     <span>{pillText}</span>
                   </span>
                 </div>

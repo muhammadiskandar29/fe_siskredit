@@ -57,29 +57,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = async (email: string, password: string): Promise<LoginResult> => {
-    setIsLoading(true);
-    try {
-      const res = await api.post('/auth/login', { email, password });
-      if (res.data.success) {
-        if (res.data.data.requires_2fa) {
-          return {
-            requires_2fa: true,
-            pre_auth_token: res.data.data.pre_auth_token,
-            methods: res.data.data.methods,
-            user_preview: res.data.data.user_preview,
-          };
-        }
-        const { token: jwtToken, user: userData, permissions: perms } = res.data.data;
-        localStorage.setItem('spk_token', jwtToken);
-        localStorage.setItem('spk_user', JSON.stringify(userData));
-        setToken(jwtToken);
-        setUser(userData);
-        setPermissions(perms || []);
+    const res = await api.post('/auth/login', { email, password });
+    if (res.data.success) {
+      if (res.data.data.requires_2fa) {
+        return {
+          requires_2fa: true,
+          pre_auth_token: res.data.data.pre_auth_token,
+          methods: res.data.data.methods,
+          user_preview: res.data.data.user_preview,
+        };
       }
-      return { requires_2fa: false };
-    } finally {
-      setIsLoading(false);
+      const { token: jwtToken, user: userData, permissions: perms } = res.data.data;
+      localStorage.setItem('spk_token', jwtToken);
+      localStorage.setItem('spk_user', JSON.stringify(userData));
+      setToken(jwtToken);
+      setUser(userData);
+      setPermissions(perms || []);
     }
+    return { requires_2fa: false };
   };
 
   const completeTwoFactorLogin = (data: { token: string; user: User; permissions: string[] }) => {

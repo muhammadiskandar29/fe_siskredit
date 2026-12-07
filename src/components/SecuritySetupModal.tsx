@@ -5,11 +5,10 @@ import { api } from '../services/api';
 import {
   attachAndPlayVideo,
   captureWatermarkedSelfie,
-  detectFaceOnly,
+  detectFaceWithGuidance,
   extractFaceDescriptor,
   formatCameraError,
   isAllFaceModelsReady,
-  loadDetectorModels,
   loadFaceModels,
   requestWebcamStream,
 } from '../lib/faceApi';
@@ -58,11 +57,11 @@ export const SecuritySetupModal: React.FC<Props> = ({
   const sessionRef = useRef(0);
 
   const [cameraReady, setCameraReady] = useState(false);
-  const [detectorReady, setDetectorReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(() => isAllFaceModelsReady());
   const [statusLabel, setStatusLabel] = useState('Membuka kamera...');
   const [faceDetected, setFaceDetected] = useState(false);
-  const [faceConfidence, setFaceConfidence] = useState(0);
+  const [faceWellPositioned, setFaceWellPositioned] = useState(false);
+  const [guidanceText, setGuidanceText] = useState('Posisikan wajah lurus di dalam bingkai oval');
   const [isEnrollingFace, setIsEnrollingFace] = useState(false);
   const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
 
@@ -76,6 +75,10 @@ export const SecuritySetupModal: React.FC<Props> = ({
       setNewPin('');
       setConfirmPin('');
       setCapturedPreview(null);
+      // Warm up face-api models in background as soon as modal opens (even on PIN tab!)
+      loadFaceModels()
+        .then(() => setModelsReady(true))
+        .catch(() => {});
     } else {
       stopCamera();
     }
@@ -105,7 +108,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
     }
     setCameraReady(false);
     setFaceDetected(false);
-    setFaceConfidence(0);
+    setFaceWellPositioned(false);
   };
 
   const scheduleDetectionLoop = (mySession: number) => {
@@ -113,19 +116,20 @@ export const SecuritySetupModal: React.FC<Props> = ({
       if (sessionRef.current !== mySession) return;
       if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
         try {
-          const res = await detectFaceOnly(videoRef.current);
+          const res = await detectFaceWithGuidance(videoRef.current);
           if (sessionRef.current !== mySession) return;
           setFaceDetected(res.detected);
-          setFaceConfidence(res.confidence);
+          setFaceWellPositioned(res.wellPositioned);
+          setGuidanceText(res.guidance);
         } catch {
           // ignore transient frame error
         }
       }
       if (sessionRef.current === mySession) {
-        detectTimerRef.current = setTimeout(tick, 650);
+        detectTimerRef.current = setTimeout(tick, 600);
       }
     };
-    detectTimerRef.current = setTimeout(tick, 350);
+    detectTimerRef.current = setTimeout(tick, 250);
   };
 
   const startCamera = async () => {
@@ -136,7 +140,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
     setCapturedPreview(null);
     setStatusLabel('Membuka kamera...');
 
-    // 1. Start webcam IMMEDIATELY — never block video preview on AI model downloads
+    // 1. Open webcam immediately so preview is never black
     const cameraTask = (async () => {
       try {
         const stream = await requestWebcamStream();
@@ -159,21 +163,15 @@ export const SecuritySetupModal: React.FC<Props> = ({
       }
     })();
 
-    // 2. Load lightweight detector first (~270 KB), then full 128-dim recognition model in parallel
+    // 2. Load all AI models cleanly without competing inference loop, THEN start guidance loop
     const modelTask = (async () => {
       try {
-        await loadDetectorModels((progress) => {
-          if (sessionRef.current === mySession) setStatusLabel(progress);
-        });
-        if (sessionRef.current !== mySession) return;
-        setDetectorReady(true);
-        scheduleDetectionLoop(mySession);
-
         await loadFaceModels((progress) => {
           if (sessionRef.current === mySession) setStatusLabel(progress);
         });
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
+        scheduleDetectionLoop(mySession);
       } catch (err: any) {
         if (sessionRef.current !== mySession) return;
         setMsg({
@@ -229,7 +227,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
       if (!extracted.detected || !extracted.descriptor) {
         setMsg({
           type: 'error',
-          text: 'Wajah tidak terdeteksi jelas. Posisikan wajah lurus di tengah bingkai dengan pencahayaan cukup.',
+          text: 'Wajah belum terlihat jelas. Pastikan wajah menghadap kamera dengan pencahayaan cukup lalu klik Rekam lagi.',
         });
         setIsEnrollingFace(false);
         return;
@@ -256,15 +254,12 @@ export const SecuritySetupModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
+  const isFullyReady = cameraReady && modelsReady;
   const pillText = !cameraReady
     ? 'Membuka kamera...'
     : !modelsReady
-    ? detectorReady && faceDetected
-      ? `Wajah terdeteksi (${faceConfidence}%) • Menyiapkan AI...`
-      : statusLabel || 'Menyiapkan model AI wajah...'
-    : faceDetected
-    ? `✓ Wajah Terdeteksi (${faceConfidence}%) — Siap Rekam`
-    : 'Posisikan wajah lurus di dalam bingkai oval';
+    ? statusLabel || 'Menyiapkan sistem AI wajah...'
+    : guidanceText;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -442,13 +437,18 @@ export const SecuritySetupModal: React.FC<Props> = ({
               </button>
             </form>
           ) : (
-            <div className="space-y-3.5">
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Arahkan wajah Anda ke kamera depan. Sistem AI akan mengekstrak <strong>128 titik vektor biometrik wajah</strong> untuk verifikasi otomatis saat login &amp; transaksi.
-              </p>
+            <div className="space-y-3">
+              {/* Clear Step Instructions */}
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+                <span><strong>1.</strong> Posisikan wajah di tengah oval</span>
+                <span className="text-slate-300">•</span>
+                <span><strong>2.</strong> Pastikan cahaya cukup</span>
+                <span className="text-slate-300">•</span>
+                <span><strong>3.</strong> Klik tombol <strong>Rekam</strong></span>
+              </div>
 
               {/* Live Camera Viewport */}
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[260px] sm:max-h-[290px] w-full flex items-center justify-center border border-slate-200">
+              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[250px] sm:max-h-[280px] w-full flex items-center justify-center border border-slate-200">
                 <video
                   ref={videoRef}
                   autoPlay
@@ -461,23 +461,28 @@ export const SecuritySetupModal: React.FC<Props> = ({
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div
                     className={`w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed transition-colors duration-300 ${
-                      faceDetected ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.45)]' : 'border-white/60'
+                      faceWellPositioned
+                        ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
+                        : faceDetected
+                        ? 'border-amber-300'
+                        : 'border-white/60'
                     }`}
                   />
                 </div>
 
-                {/* Live Detection Pill */}
+                {/* Live Guidance Pill */}
                 <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-center">
                   <span
                     className={`px-3 py-1 rounded-full text-[11px] font-bold backdrop-blur-md border flex items-center gap-1.5 ${
-                      !cameraReady || !modelsReady
+                      !isFullyReady
                         ? 'bg-slate-900/85 text-slate-100 border-slate-700'
-                        : faceDetected
-                        ? 'bg-emerald-600/90 text-white border-emerald-400'
-                        : 'bg-amber-500/90 text-white border-amber-300'
+                        : faceWellPositioned
+                        ? 'bg-emerald-600/95 text-white border-emerald-400'
+                        : 'bg-amber-500/95 text-white border-amber-300'
                     }`}
                   >
-                    {(!cameraReady || !modelsReady) && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+                    {!isFullyReady && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+                    {isFullyReady && faceWellPositioned && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
                     <span>{pillText}</span>
                   </span>
                 </div>
@@ -509,7 +514,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={handleEnrollFace}
-                  disabled={!cameraReady || !modelsReady || isEnrollingFace}
+                  disabled={!isFullyReady || isEnrollingFace}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
                 >
                   {isEnrollingFace || (!modelsReady && cameraReady) ? (
@@ -519,7 +524,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
                   )}
                   <span>
                     {isEnrollingFace
-                      ? 'Mengekstrak Wajah...'
+                      ? 'Merekam Wajah...'
                       : !modelsReady && cameraReady
                       ? 'Menyiapkan Model AI...'
                       : hasFace

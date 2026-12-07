@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Rich Executive Emerald Gradient -->
+    <linearGradient id="bgGrad" x1="48" y1="24" x2="464" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="52%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#022C22" />
+    </linearGradient>
+
+    <!-- Soft Top Radial Glow -->
+    <radialGradient id="topGlow" cx="256" cy="96" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.30" />
+      <stop offset="100%" stop-color="#059669" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Warm Metallic Gold Gradient -->
+    <linearGradient id="goldGrad" x1="140" y1="86" x2="372" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="48%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+
+    <!-- Crisp Shield White Gradient -->
+    <linearGradient id="whiteGrad" x1="256" y1="140" x2="256" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#D1FAE5" />
+    </linearGradient>
+
+    <filter id="emblemShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#022C22" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <!-- Rounded App Tile Background -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)" />
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#topGlow)" />
+
+  <!-- Subtle Executive Gold Inner Rim -->
+  <rect x="28" y="28" width="456" height="456" rx="100" stroke="url(#goldGrad)" stroke-opacity="0.42" stroke-width="5" />
+
+  <!-- Main Shield + Al-Azhar Dome + Ascending Welfare Emblem -->
+  <g filter="url(#emblemShadow)">
+    <!-- Outer Trust Shield -->
+    <path
+      d="M256 72 L394 124 V244 C394 334 335 400 256 436 C177 400 118 334 118 244 V124 L256 72 Z"
+      fill="#064E3B"
+      stroke="url(#goldGrad)"
+      stroke-width="11"
+      stroke-linejoin="round"
+    />
+
+    <!-- Inner Shield Depth -->
+    <path
+      d="M256 92 L374 136 V242 C374 320 323 378 256 410 C189 378 138 320 138 242 V136 L256 92 Z"
+      fill="#022C22"
+      fill-opacity="0.38"
+    />
+
+    <!-- Gold Spire & Crescent Finial -->
+    <path d="M256 108 L264 132 L256 144 L248 132 Z" fill="url(#goldGrad)" />
+    <circle cx="256" cy="102" r="6" fill="#FEF08A" />
+
+    <!-- Islamic Pointed Dome Silhouette (Al-Azhar Heritage) -->
+    <path
+      d="M256 146 C300 168 332 200 336 244 H176 C180 200 212 168 256 146 Z"
+      fill="url(#whiteGrad)"
+    />
+
+    <!-- Inner Dome Arch Cutout -->
+    <path
+      d="M256 176 C278 190 292 210 294 244 H218 C220 210 234 190 256 176 Z"
+      fill="#047857"
+    />
+
+    <!-- Gold Horizon Accent -->
+    <rect x="172" y="250" width="168" height="12" rx="6" fill="url(#goldGrad)" />
+
+    <!-- Ascending Financial Growth Bars (Cleanly Spaced Above Curve) -->
+    <rect x="192" y="302" width="28" height="28" rx="8" fill="#A7F3D0" fill-opacity="0.85" />
+    <rect x="242" y="288" width="28" height="42" rx="8" fill="#D1FAE5" />
+    <rect x="292" y="274" width="28" height="56" rx="8" fill="#FFFFFF" />
+
+    <!-- Sleek Golden Growth Swoosh Underneath (Zero Overlap) -->
+    <path
+      d="M178 348 C222 378 286 374 334 338"
+      stroke="url(#goldGrad)"
+      stroke-width="14"
+      stroke-linecap="round"
+    />
+    <path
+      d="M312 332 L338 334 L330 359"
+      stroke="url(#goldGrad)"
+      stroke-width="13"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>

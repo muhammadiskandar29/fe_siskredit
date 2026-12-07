@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { LoginPage } from '../pages-views/LoginPage';
 import { Navbar } from './Navbar';
+import { BrandLogo } from './BrandLogo';
 import { MemberDashboard } from '../pages-views/MemberDashboard';
 import { AdminDashboard } from '../pages-views/AdminDashboard';
 import { ChairmanDashboard } from '../pages-views/ChairmanDashboard';
@@ -33,9 +34,7 @@ const MainLayout: React.FC = () => {
     return (
       <div className="min-h-[100dvh] bg-slate-950 flex items-center justify-center text-white p-4">
         <div className="text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 mx-auto flex items-center justify-center font-black text-xl shadow-lg">
-            KA
-          </div>
+          <BrandLogo size={56} className="mx-auto drop-shadow-lg" />
           <p className="text-xs font-semibold text-emerald-300">Memuat Portal Koperasi Al-Azhar BSD...</p>
         </div>
       </div>

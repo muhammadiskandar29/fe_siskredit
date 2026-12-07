@@ -15,6 +15,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { SecurityVerifyModal, SecurityVerifyResult } from '../components/SecurityVerifyModal';
+import { BrandLogo } from '../components/BrandLogo';
 
 export const LoginPage: React.FC = () => {
   const { login, completeTwoFactorLogin } = useAuth();
@@ -75,10 +76,8 @@ export const LoginPage: React.FC = () => {
           <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full bg-emerald-600/10 blur-3xl pointer-events-none" />
 
           <div className="relative z-10">
-            <div className="flex items-center gap-3 mb-6 lg:mb-10">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center font-black text-base text-white shadow-lg ring-1 ring-white/15 shrink-0">
-                KA
-              </div>
+            <div className="flex items-center gap-3.5 mb-6 lg:mb-10">
+              <BrandLogo size={44} className="drop-shadow-md" />
               <div className="min-w-0">
                 <div className="text-[10px] font-bold tracking-[0.14em] text-emerald-400 uppercase">
                   Koperasi Karyawan

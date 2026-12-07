@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { LoanApplication } from '../types';
+import { BrandLogo } from './BrandLogo';
 import { 
   Printer, 
   X, 
@@ -213,7 +214,7 @@ export const LetterPreviewModal: React.FC<Props> = ({ isOpen, onClose, loan }) =
             >
               {/* ===== KOP SURAT ===== */}
               <div className="border-b-4 border-slate-900 pb-4 px-10 pt-8 flex items-center gap-5">
-                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-emerald-800 to-emerald-600 flex items-center justify-center text-white font-black text-4xl shadow-md shrink-0">A</div>
+                <BrandLogo size={76} className="drop-shadow-sm" />
                 <div className="flex-1 text-center space-y-0.5">
                   <div className="font-black text-[15px] text-slate-900 uppercase tracking-tight">
                     Koperasi Konsumen Karyawan Perguruan Al-Azhar BSD

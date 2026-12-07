@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationDropdown } from './NotificationDropdown';
 import { SecuritySetupModal } from './SecuritySetupModal';
+import { BrandLogo } from './BrandLogo';
 import {
   ShieldCheck,
   LogOut,
@@ -83,9 +84,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
               }}
               className="flex items-center gap-2.5 sm:gap-3 text-left shrink-0 min-w-0"
             >
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center text-white font-black text-xs sm:text-sm shadow-md ring-1 ring-white/15 shrink-0">
-                KA
-              </div>
+              <BrandLogo size={38} className="w-8 h-8 sm:w-9 sm:h-9 drop-shadow-md" />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="font-extrabold text-white tracking-tight text-sm sm:text-base truncate">
@@ -93,7 +92,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-400 font-medium hidden sm:block leading-none mt-0.5">
-                  Layanan Simpan Pinjam &amp; SPK Kredit
+                  Portal Layanan Simpan Pinjam
                 </p>
               </div>
             </button>

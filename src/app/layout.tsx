@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -13,14 +13,32 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "KOPKAR Al-Azhar BSD — SPK Kelayakan Kredit Metode SMART",
-  description: "Sistem Penunjang Keputusan Pemberian Pinjaman Berbasis Web Menggunakan Metode SMART pada Koperasi Karyawan Perguruan Al-Azhar BSD",
+  title: "KOPKAR Al-Azhar BSD — Portal Layanan Simpan Pinjam",
+  description:
+    "Portal Layanan Simpan Pinjam & Kredit Resmi Koperasi Konsumen Karyawan Perguruan Al-Azhar BSD.",
+  applicationName: "KOPKAR Al-Azhar BSD",
+  manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon-192.png", type: "image/png", sizes: "192x192" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+    shortcut: ["/favicon.ico"],
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#047857",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="en"
+      lang="id"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>

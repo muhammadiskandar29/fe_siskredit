@@ -234,8 +234,8 @@ export const ChairmanDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-slate-200 gap-6 text-xs font-bold">
+      {/* Navigation Tabs (Horizontally scrollable on mobile) */}
+      <div className="flex border-b border-slate-200 gap-5 sm:gap-6 text-xs font-bold overflow-x-auto whitespace-nowrap -mx-1 px-1">
         <button
           onClick={() => setActiveTab('pending_approval')}
           className={`pb-3 transition flex items-center gap-2 border-b-2 ${

@@ -5,53 +5,44 @@ import { formatSafeUser, getPermissionsForRole, signPreAuthToken } from '@/lib/s
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password, quick_switch } = await req.json();
+    const { email, password } = await req.json();
 
-    if (!email) {
+    const identifier = typeof email === 'string' ? email.trim() : '';
+    if (!identifier || !password || typeof password !== 'string') {
       return NextResponse.json(
-        { success: false, message: 'Email atau NIK wajib diisi' },
+        { success: false, message: 'Email/NIK dan kata sandi wajib diisi.' },
         { status: 422 }
       );
     }
 
-    let user: any = null;
-    try {
-      user = await prisma.user.findFirst({
-        where: {
-          OR: [{ email: String(email).trim() }, { nik: String(email).trim() }],
-        },
-      });
-    } catch (dbErr) {
-      // Database offline fallback
-    }
-
-    if (!user) {
-      const { DEMO_USERS } = await import('@/lib/demoData');
-      user = DEMO_USERS[email];
-    }
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: { equals: identifier, mode: 'insensitive' } },
+          { nik: identifier },
+        ],
+      },
+    });
 
     if (!user) {
       return NextResponse.json(
-        { success: false, message: 'Kredensial tidak valid' },
+        { success: false, message: 'Email/NIK atau kata sandi tidak valid.' },
         { status: 401 }
       );
     }
 
-    // Check password if provided, or allow fallback demo password 'password'
-    if (password && password !== 'password') {
-      const match = await comparePassword(password, user.password);
-      if (!match) {
-        return NextResponse.json(
-          { success: false, message: 'Kata sandi salah' },
-          { status: 401 }
-        );
-      }
+    const match = await comparePassword(password, user.password);
+    if (!match) {
+      return NextResponse.json(
+        { success: false, message: 'Email/NIK atau kata sandi tidak valid.' },
+        { status: 401 }
+      );
     }
 
-    // Enforce 2-Step Verification (PIN / Biometric Face) whenever enrolled on the account
+    // Enforce 2-Step Verification (PIN / Biometric Face) whenever enrolled
     const hasPin = Boolean(user.pin_hash);
     const hasFace = Boolean(user.face_descriptor);
-    if ((hasPin || hasFace) && !quick_switch) {
+    if (hasPin || hasFace) {
       const preAuthToken = signPreAuthToken(user.id, user.email, user.role);
       return NextResponse.json({
         success: true,
@@ -75,8 +66,6 @@ export async function POST(req: NextRequest) {
       role: user.role,
     });
 
-    const permissions = getPermissionsForRole(user.role);
-
     return NextResponse.json({
       success: true,
       message: 'Login berhasil',
@@ -84,13 +73,13 @@ export async function POST(req: NextRequest) {
         requires_2fa: false,
         token,
         user: formatSafeUser(user),
-        permissions,
+        permissions: getPermissionsForRole(user.role),
       },
     });
   } catch (error: any) {
     console.error('Login error:', error);
     return NextResponse.json(
-      { success: false, message: error?.message || 'Internal Server Error' },
+      { success: false, message: 'Terjadi gangguan pada server. Silakan coba beberapa saat lagi.' },
       { status: 500 }
     );
   }

@@ -17,11 +17,10 @@ interface AuthContextType {
   permissions: string[];
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password?: string) => Promise<LoginResult>;
+  login: (email: string, password: string) => Promise<LoginResult>;
   completeTwoFactorLogin: (data: { token: string; user: User; permissions: string[] }) => void;
   refreshUser: () => Promise<void>;
   logout: () => void;
-  switchRoleQuick: (role: UserRole) => Promise<void>;
   hasPermission: (permissionName: string) => boolean;
 }
 
@@ -34,33 +33,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    const fetchUser = async () => {
-      if (typeof window !== 'undefined') {
-        const urlParams = new URLSearchParams(window.location.search);
-        const roleParam = urlParams.get('role');
-        if (roleParam) {
-          let email = 'petugas.simpin@alazhar.org';
-          if (roleParam === 'anggota') email = 'achmad.sobari@alazhar.org';
-          if (roleParam === 'ketua_koperasi' || roleParam === 'ketua') email = 'ketua.koperasi@alazhar.org';
-          try {
-            const res = await api.post('/auth/login', { email, password: 'password' });
-            if (res.data.success) {
-              const { token, user, permissions } = res.data.data;
-              localStorage.setItem('spk_token', token);
-              localStorage.setItem('spk_user', JSON.stringify(user));
-              setToken(token);
-              setUser(user);
-              setPermissions(permissions || []);
-              setIsLoading(false);
-              return;
-            }
-          } catch (e) {
-            console.error('Auto-login error', e);
-          }
-        }
-      }
-
-      const savedToken = localStorage.getItem('spk_token');
+    const restoreSession = async () => {
+      const savedToken = typeof window !== 'undefined' ? localStorage.getItem('spk_token') : null;
       if (savedToken) {
         setToken(savedToken);
         try {
@@ -68,23 +42,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (res.data.success) {
             setUser(res.data.data.user);
             setPermissions(res.data.data.permissions || []);
+            localStorage.setItem('spk_user', JSON.stringify(res.data.data.user));
+          } else {
+            logout();
           }
-        } catch (err) {
-          console.error('Session expired', err);
+        } catch {
           logout();
         }
       }
       setIsLoading(false);
     };
 
-
-    fetchUser();
+    restoreSession();
   }, []);
 
-  const login = async (email: string, password = 'password', quickSwitch = false): Promise<LoginResult> => {
+  const login = async (email: string, password: string): Promise<LoginResult> => {
     setIsLoading(true);
     try {
-      const res = await api.post('/auth/login', { email, password, quick_switch: quickSwitch });
+      const res = await api.post('/auth/login', { email, password });
       if (res.data.success) {
         if (res.data.data.requires_2fa) {
           return {
@@ -94,12 +69,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             user_preview: res.data.data.user_preview,
           };
         }
-        const { token, user, permissions } = res.data.data;
-        localStorage.setItem('spk_token', token);
-        localStorage.setItem('spk_user', JSON.stringify(user));
-        setToken(token);
-        setUser(user);
-        setPermissions(permissions || []);
+        const { token: jwtToken, user: userData, permissions: perms } = res.data.data;
+        localStorage.setItem('spk_token', jwtToken);
+        localStorage.setItem('spk_user', JSON.stringify(userData));
+        setToken(jwtToken);
+        setUser(userData);
+        setPermissions(perms || []);
       }
       return { requires_2fa: false };
     } finally {
@@ -130,19 +105,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     api.post('/auth/logout').catch(() => {});
-    localStorage.removeItem('spk_token');
-    localStorage.removeItem('spk_user');
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('spk_token');
+      localStorage.removeItem('spk_user');
+    }
     setToken(null);
     setUser(null);
     setPermissions([]);
-  };
-
-  const switchRoleQuick = async (targetRole: UserRole) => {
-    let email = 'achmad.sobari@alazhar.org';
-    if (targetRole === 'petugas_simpin') email = 'petugas.simpin@alazhar.org';
-    if (targetRole === 'ketua_koperasi') email = 'ketua.koperasi@alazhar.org';
-
-    await login(email, 'password', true);
   };
 
   const hasPermission = (permissionName: string): boolean => {
@@ -159,11 +128,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         permissions,
         isAuthenticated: !!token && !!user,
         isLoading,
-        login: (email, password) => login(email, password, false),
+        login,
         completeTwoFactorLogin,
         refreshUser,
         logout,
-        switchRoleQuick,
         hasPermission,
       }}
     >

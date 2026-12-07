@@ -191,68 +191,70 @@ export const MemberDashboard: React.FC = () => {
     <div className="space-y-6">
       
       {/* Welcome Banner */}
-      <div className="bg-slate-900 rounded-2xl p-6 sm:p-7 text-white shadow-sm border border-slate-800">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+      <div className="bg-slate-900 rounded-2xl p-5 sm:p-7 text-white shadow-sm border border-slate-800">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <span className="bg-emerald-950 text-emerald-400 text-[11px] font-semibold px-2.5 py-0.5 rounded border border-emerald-800/80 inline-block mb-2">
               Unit Simpan Pinjam Koperasi Al-Azhar BSD
             </span>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+            <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-white">
               Assalamu'alaikum, {user?.name}!
             </h2>
             <p className="text-slate-400 text-xs mt-1 max-w-xl leading-relaxed">
-              Portal mandiri pengajuan kredit pinjaman bagi tenaga pendidik dan karyawan Al-Azhar BSD dengan evaluasi sistem objektif metode SMART.
+              Portal mandiri pengajuan kredit pinjaman bagi tenaga pendidik dan karyawan Al-Azhar BSD dengan evaluasi objektif metode SMART.
             </p>
           </div>
 
           <button
             onClick={() => setShowModal(true)}
-            className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition shrink-0"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 sm:py-2.5 rounded-xl font-bold text-xs shadow-sm transition shrink-0"
           >
             <PlusCircle className="w-4 h-4" />
-            <span>+ Ajukan Pinjaman Baru</span>
+            <span>Ajukan Pinjaman Baru</span>
           </button>
         </div>
 
         {/* Member Profile Snapshot */}
-        <div className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <div className="mt-5 pt-4 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
           <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
             <span className="text-slate-400 block text-[10px] uppercase font-semibold">Unit Kerja</span>
-            <span className="font-bold text-xs text-white">Unit {user?.unit_kerja || 'LAKHAR'}</span>
+            <span className="font-bold text-xs text-white truncate block mt-0.5">
+              {user?.unit_kerja?.startsWith('Unit') ? user.unit_kerja : `Unit ${user?.unit_kerja || 'Koperasi'}`}
+            </span>
           </div>
           <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
-            <span className="text-slate-400 block text-[10px] uppercase font-semibold">Status Kepegawaian</span>
-            <span className="font-bold text-xs text-white">{user?.status_pegawai || 'TETAP'} ({user?.masa_kerja_tahun || 6} Thn)</span>
+            <span className="text-slate-400 block text-[10px] uppercase font-semibold">Status Pegawai</span>
+            <span className="font-bold text-xs text-white block mt-0.5">{user?.status_pegawai || 'TETAP'} ({user?.masa_kerja_tahun || 0} Thn)</span>
           </div>
           <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
             <span className="text-slate-400 block text-[10px] uppercase font-semibold">Rekening Pencairan</span>
-            <span className="font-bold text-xs font-mono text-white">{user?.no_rekening_muamalat || '3910000280'}</span>
+            <span className="font-bold text-xs font-mono text-white truncate block mt-0.5">{user?.no_rekening_muamalat || '-'}</span>
           </div>
           <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
             <span className="text-slate-400 block text-[10px] uppercase font-semibold">Plafon Maksimal</span>
-            <span className="font-bold text-xs text-emerald-400">Rp 20.000.000,- (24 Bln)</span>
+            <span className="font-bold text-xs text-emerald-400 block mt-0.5">Rp 20.000.000 (24 Bln)</span>
           </div>
         </div>
       </div>
 
       {/* Message Alert */}
       {formMsg && (
-        <div className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-3 ${
+        <div className={`p-3.5 sm:p-4 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center gap-3 ${
           formMsg.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-rose-50 border-rose-300 text-rose-800'
         }`}>
-          {formMsg.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-600" /> : <AlertCircle className="w-5 h-5 text-rose-600" />}
-          {formMsg.text}
+          {formMsg.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" /> : <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />}
+          <span>{formMsg.text}</span>
         </div>
       )}
 
       {/* Applications List & Full Lifecycle Tracking */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-6">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+      <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-7 shadow-sm border border-slate-200 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-slate-100 pb-4">
           <div>
-            <h3 className="font-extrabold text-slate-900 text-lg">Riwayat Permohonan &amp; Tracking Linimasa</h3>
-            <p className="text-xs text-slate-500">Pantau proses verifikasi berkas, perhitungan SMART, otorisasi ketua, hingga pelepasan dana</p>
+            <h3 className="font-extrabold text-slate-900 text-base sm:text-lg">Riwayat Permohonan &amp; Tracking Linimasa</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Pantau proses verifikasi berkas, perhitungan SMART, otorisasi ketua, hingga pencairan dana</p>
           </div>
-          <span className="text-xs font-bold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
+          <span className="self-start sm:self-auto text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-full shrink-0">
             Total: {loans.length} Permohonan
           </span>
         </div>

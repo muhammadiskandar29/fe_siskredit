@@ -31,8 +31,6 @@ export async function comparePassword(plain: string, hashed: string): Promise<bo
   return bcrypt.compare(plain, hashed);
 }
 
-import { DEMO_USERS } from './demoData';
-
 export async function getAuthenticatedUser(req: NextRequest) {
   const authHeader = req.headers.get('authorization');
   let token = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
@@ -51,15 +49,10 @@ export async function getAuthenticatedUser(req: NextRequest) {
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
     });
-    if (user) return user;
+    return user || null;
   } catch (err) {
-    // Database unreachable fallback
+    console.error('Auth DB lookup failed:', err);
+    return null;
   }
-
-  // Return fallback user from DEMO_USERS
-  const fallbackUser = Object.values(DEMO_USERS).find(
-    (u) => u.email === payload.email || u.id === payload.userId
-  );
-  return fallbackUser || null;
 }
 

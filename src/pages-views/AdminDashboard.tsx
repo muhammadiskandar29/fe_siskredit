@@ -412,14 +412,14 @@ export const AdminDashboard: React.FC = () => {
     <div className="space-y-6">
       
       {/* Header Dashboard */}
-      <div className="bg-white rounded-2xl p-6 sm:p-7 shadow-sm border border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+      <div className="bg-white rounded-2xl p-5 sm:p-7 shadow-sm border border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
             <span className="bg-emerald-50 text-emerald-800 text-[11px] font-semibold px-2.5 py-0.5 rounded-md border border-emerald-200">
               Workspace Petugas Simpan Pinjam
             </span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+          <h2 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight">
             Verifikasi Pengajuan &amp; Scoring Kelayakan Kredit
           </h2>
           <p className="text-xs text-slate-500 mt-1">
@@ -427,13 +427,13 @@ export const AdminDashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <button
             onClick={() => setShowRegisterModal(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs shadow-sm transition"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs shadow-sm transition"
           >
             <UserPlus className="w-4 h-4 text-emerald-400" />
-            <span>+ Registrasi Anggota Baru</span>
+            <span>Registrasi Anggota Baru</span>
           </button>
         </div>
       </div>
@@ -448,8 +448,8 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Main Navigation Tabs */}
-      <div className="flex border-b border-slate-200 gap-6 text-xs font-bold">
+      {/* Main Navigation Tabs (Horizontally scrollable on mobile) */}
+      <div className="flex border-b border-slate-200 gap-5 sm:gap-6 text-xs font-bold overflow-x-auto whitespace-nowrap -mx-1 px-1">
         <button
           onClick={() => setActiveTab('verification')}
           className={`pb-3 transition flex items-center gap-2 border-b-2 ${

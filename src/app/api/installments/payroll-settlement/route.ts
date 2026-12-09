@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
+import { formatRupiah, sendKopkarEmail } from '@/lib/mailer';
 
 export async function GET(req: NextRequest) {
   try {
@@ -97,11 +98,19 @@ export async function POST(req: NextRequest) {
 
     const now = new Date();
     let updatedCount = 0;
+    let settledIds: number[] = [];
 
     if (Array.isArray(installment_ids) && installment_ids.length > 0) {
+      const targetIds = installment_ids.map((id: any) => parseInt(id));
+      const pendingBefore = await prisma.loanInstallment.findMany({
+        where: { id: { in: targetIds }, status: { not: 'paid' } },
+        select: { id: true },
+      });
+      settledIds = pendingBefore.map((x) => x.id);
+
       const result = await prisma.loanInstallment.updateMany({
         where: {
-          id: { in: installment_ids.map((id: any) => parseInt(id)) },
+          id: { in: settledIds },
           status: { not: 'paid' },
         },
         data: {
@@ -142,6 +151,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (idsToUpdate.length > 0) {
+        settledIds = idsToUpdate;
         const res = await prisma.loanInstallment.updateMany({
           where: { id: { in: idsToUpdate } },
           data: {
@@ -153,6 +163,46 @@ export async function POST(req: NextRequest) {
         });
         updatedCount = res.count;
       }
+    }
+
+    // Send payroll settlement receipt emails + in-app notifications to settled members
+    if (settledIds.length > 0) {
+      const settledInstallments = await prisma.loanInstallment.findMany({
+        where: { id: { in: settledIds } },
+        include: { loanApplication: { include: { user: true } } },
+      });
+
+      await Promise.allSettled(
+        settledInstallments.map(async (inst) => {
+          await prisma.notification.create({
+            data: {
+              user_id: inst.loanApplication.user_id,
+              title: 'Angsuran Potong Gaji Lunas',
+              message: `Angsuran ke-${inst.angsuran_ke} sebesar Rp ${inst.nominal_angsuran.toLocaleString('id-ID')} telah lunas melalui potong gaji payroll yayasan.`,
+              type: 'success',
+              link: `/loans/${inst.loan_application_id}`,
+            },
+          });
+
+          return sendKopkarEmail({
+            to: inst.loanApplication.user.email,
+            subject: `[Bukti Potong Gaji] Angsuran ke-${inst.angsuran_ke} Lunas`,
+            badgeText: 'Lunas via Payroll Yayasan',
+            badgeTone: 'emerald',
+            heading: `Angsuran ke-${inst.angsuran_ke} Telah Lunas (Potong Gaji)`,
+            greetingName: inst.loanApplication.user.name,
+            bodyText:
+              'Pelunasan angsuran pinjaman bulanan Anda melalui pemotongan gaji Payroll Yayasan telah berhasil direkonsiliasi dan tercatat lunas.',
+            details: [
+              { label: 'Nomor Pinjaman', value: inst.loanApplication.nomor_pengajuan },
+              { label: 'Angsuran Ke', value: `Cicilan ke-${inst.angsuran_ke}` },
+              { label: 'Nominal Potong Gaji', value: formatRupiah(inst.nominal_angsuran) },
+              { label: 'Status', value: 'Lunas (Potong Gaji Yayasan)' },
+            ],
+            ctaLabel: 'Lihat Jadwal Angsuran',
+          });
+        })
+      );
     }
 
     return NextResponse.json({

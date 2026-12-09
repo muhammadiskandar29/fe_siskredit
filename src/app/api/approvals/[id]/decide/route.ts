@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { verifySecurityToken } from '@/lib/security';
+import { formatRupiah, sendKopkarEmail } from '@/lib/mailer';
 
 export async function POST(
   req: NextRequest,
@@ -69,7 +70,7 @@ export async function POST(
       },
     });
 
-    // Notify applicant
+    // Notify applicant (in-app + email)
     await prisma.notification.create({
       data: {
         user_id: loan.user_id,
@@ -80,6 +81,39 @@ export async function POST(
         type: isApproved ? 'success' : 'danger',
         link: `/loans/${loan.id}`,
       },
+    });
+
+    const paymentSchemeLabel =
+      (updated.metode_pembayaran || 'potong_gaji') === 'potong_gaji'
+        ? 'Potong Gaji Bulanan (Payroll Yayasan Tgl 25)'
+        : 'Pembayaran Mandiri (QRIS Dinamis / Transfer Bank Muamalat)';
+
+    await sendKopkarEmail({
+      to: loan.user.email,
+      subject: isApproved
+        ? `[Disetujui] Permohonan Pinjaman ${loan.nomor_pengajuan} — KOPKAR Al-Azhar BSD`
+        : `[Informasi Keputusan] Permohonan Pinjaman ${loan.nomor_pengajuan}`,
+      badgeText: isApproved ? 'Pinjaman Disetujui' : 'Belum Disetujui',
+      badgeTone: isApproved ? 'emerald' : 'rose',
+      heading: isApproved
+        ? 'Selamat! Permohonan Pinjaman Anda Disetujui'
+        : 'Informasi Keputusan Permohonan Pinjaman',
+      greetingName: loan.user.name,
+      bodyText: isApproved
+        ? 'Permohonan pinjaman Anda telah disetujui secara resmi oleh Ketua Koperasi. Surat Keputusan elektronik (e-SK) sudah tersedia dan dapat diunduh melalui portal anggota.'
+        : 'Mohon maaf, setelah melalui evaluasi kelayakan, permohonan pinjaman Anda saat ini belum dapat kami setujui.',
+      details: [
+        { label: 'Nomor Pengajuan', value: loan.nomor_pengajuan },
+        { label: 'Nominal Disetujui', value: formatRupiah(updated.nominal_pengajuan) },
+        { label: 'Tenor Cicilan', value: `${updated.tenor_bulan} Bulan` },
+        ...(isApproved ? [{ label: 'Skema Pelunasan', value: paymentSchemeLabel }] : []),
+      ],
+      noteBox: {
+        title: 'Catatan Ketua Koperasi',
+        text: updated.catat_approval || (isApproved ? 'Disetujui Ketua Koperasi' : 'Belum memenuhi kriteria kelayakan saat ini.'),
+        tone: isApproved ? 'emerald' : 'rose',
+      },
+      ctaLabel: isApproved ? 'Lihat & Unduh e-SK Resmi' : 'Lihat Detail di Portal',
     });
 
     return NextResponse.json({

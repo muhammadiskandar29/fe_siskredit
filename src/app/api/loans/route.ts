@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { verifySecurityToken } from '@/lib/security';
+import { formatRupiah, sendKopkarEmail } from '@/lib/mailer';
 
 export async function GET(req: NextRequest) {
   try {
@@ -137,7 +138,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Create notification for Petugas Simpin
+    // Create notification & send email for Petugas Simpin + confirmation email for Member
     const petugasUsers = await prisma.user.findMany({
       where: { role: 'petugas_simpin' },
     });
@@ -152,6 +153,44 @@ export async function POST(req: NextRequest) {
         },
       });
     }
+
+    await Promise.allSettled([
+      sendKopkarEmail({
+        to: user.email,
+        subject: `[KOPKAR Al-Azhar BSD] Pengajuan Pinjaman ${appNumber} Diterima`,
+        badgeText: 'Pengajuan Diterima',
+        badgeTone: 'sky',
+        heading: 'Permohonan Pinjaman Anda Telah Masuk',
+        greetingName: user.name,
+        bodyText:
+          'Permohonan pinjaman Anda telah kami terima dan saat ini sedang dalam antrean verifikasi berkas oleh Petugas Simpan Pinjam.',
+        details: [
+          { label: 'Nomor Pengajuan', value: appNumber },
+          { label: 'Nominal Diajukan', value: formatRupiah(nominal_pengajuan) },
+          { label: 'Tenor Cicilan', value: `${tenor_bulan} Bulan` },
+          { label: 'Keperluan', value: keperluan_pinjaman || 'Kebutuhan Pribadi / Multiguna' },
+          { label: 'Status Saat Ini', value: 'Menunggu Verifikasi Petugas' },
+        ],
+        ctaLabel: 'Pantau Status Pengajuan',
+      }),
+      petugasUsers.length > 0
+        ? sendKopkarEmail({
+            to: petugasUsers.map((p) => p.email),
+            subject: `[Antrean Verifikasi] Pengajuan Baru ${appNumber} — ${user.name}`,
+            badgeText: 'Pengajuan Baru',
+            badgeTone: 'amber',
+            heading: 'Permohonan Pinjaman Baru Menunggu Verifikasi',
+            bodyText: `Anggota ${user.name} telah mengajukan permohonan pinjaman baru. Silakan tinjau kelengkapan berkas dan lakukan evaluasi kelayakan melalui portal.`,
+            details: [
+              { label: 'Nomor Pengajuan', value: appNumber },
+              { label: 'Nama Pemohon', value: user.name },
+              { label: 'Unit Kerja', value: user.unit_kerja || '-' },
+              { label: 'Nominal & Tenor', value: `${formatRupiah(nominal_pengajuan)} (${tenor_bulan} Bln)` },
+            ],
+            ctaLabel: 'Buka Antrean Verifikasi',
+          })
+        : Promise.resolve(),
+    ]);
 
     return NextResponse.json({
       success: true,

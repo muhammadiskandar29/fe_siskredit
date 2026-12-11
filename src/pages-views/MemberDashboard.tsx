@@ -27,10 +27,15 @@ import {
   File,
   Sparkles,
   Calendar,
-  Banknote
+  Banknote,
+  UserCircle2
 } from 'lucide-react';
 
-export const MemberDashboard: React.FC = () => {
+interface MemberDashboardProps {
+  onOpenProfile?: () => void;
+}
+
+export const MemberDashboard: React.FC<MemberDashboardProps> = ({ onOpenProfile }) => {
   const { user } = useAuth();
   const [loans, setLoans] = useState<LoanApplication[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -205,13 +210,25 @@ export const MemberDashboard: React.FC = () => {
             </p>
           </div>
 
-          <button
-            onClick={() => setShowModal(true)}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 sm:py-2.5 rounded-xl font-bold text-xs shadow-sm transition shrink-0"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Ajukan Pinjaman Baru</span>
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+            {onOpenProfile && (
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="w-full sm:w-auto flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 px-4 py-2.5 rounded-xl font-bold text-xs transition shrink-0"
+              >
+                <UserCircle2 className="w-4 h-4 text-emerald-400" />
+                <span>Profil &amp; Keamanan</span>
+              </button>
+            )}
+            <button
+              onClick={() => setShowModal(true)}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 sm:py-2.5 rounded-xl font-bold text-xs shadow-sm transition shrink-0"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Ajukan Pinjaman Baru</span>
+            </button>
+          </div>
         </div>
 
         {/* Member Profile Snapshot */}

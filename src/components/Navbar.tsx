@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationDropdown } from './NotificationDropdown';
-import { SecuritySetupModal } from './SecuritySetupModal';
 import { BrandLogo } from './BrandLogo';
 import {
   ShieldCheck,
@@ -17,6 +16,7 @@ import {
   ScanFace,
   SlidersHorizontal,
   Cpu,
+  UserCircle2,
 } from 'lucide-react';
 import { UserRole } from '../types';
 
@@ -28,11 +28,18 @@ interface Props {
 }
 
 export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame, setCurrentFrame }) => {
-  const { user, logout, refreshUser } = useAuth();
-  const [showSecurityModal, setShowSecurityModal] = useState(false);
+  const { user, logout } = useAuth();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement | null>(null);
+
+  const goHomeTab = () => {
+    setCurrentFrame('operasional');
+    if (user?.role === 'petugas_simpin') setActiveTab('admin_engine');
+    else if (user?.role === 'ketua_koperasi') setActiveTab('chairman_approval');
+    else setActiveTab('member_portal');
+    setMobileMenuOpen(false);
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -78,10 +85,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
             {/* Left: Brand Identity */}
             <button
               type="button"
-              onClick={() => {
-                setCurrentFrame('operasional');
-                setMobileMenuOpen(false);
-              }}
+              onClick={goHomeTab}
               className="flex items-center gap-2.5 sm:gap-3 text-left shrink-0 min-w-0"
             >
               <BrandLogo size={38} className="w-8 h-8 sm:w-9 sm:h-9 drop-shadow-md" />
@@ -188,17 +192,18 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
                         type="button"
                         onClick={() => {
                           setProfileMenuOpen(false);
-                          setShowSecurityModal(true);
+                          setCurrentFrame('operasional');
+                          setActiveTab('profile');
                         }}
                         className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-50 text-left flex items-center justify-between transition"
                       >
                         <div className="flex items-center gap-2.5">
                           <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                            <ShieldCheck className="w-4 h-4" />
+                            <UserCircle2 className="w-4 h-4" />
                           </div>
                           <div>
-                            <div className="text-xs font-bold text-slate-900">Keamanan Akun</div>
-                            <div className="text-[10px] text-slate-500">PIN 6 Digit &amp; Verifikasi Wajah</div>
+                            <div className="text-xs font-bold text-slate-900">Profil &amp; Data Pribadi</div>
+                            <div className="text-[10px] text-slate-500">Data Diri, Email, PIN &amp; Wajah</div>
                           </div>
                         </div>
                         <span
@@ -332,19 +337,20 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
               </div>
             )}
 
-            {/* Mobile Security 2FA Card */}
+            {/* Mobile Profile & Security Card */}
             <button
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                setShowSecurityModal(true);
+                setCurrentFrame('operasional');
+                setActiveTab('profile');
               }}
               className="w-full p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between text-left"
             >
               <div className="flex items-center gap-2.5">
-                <ShieldCheck className={`w-5 h-5 ${is2faPartial ? 'text-emerald-400' : 'text-amber-400'}`} />
+                <UserCircle2 className={`w-5 h-5 ${is2faPartial ? 'text-emerald-400' : 'text-amber-400'}`} />
                 <div>
-                  <div className="text-xs font-bold text-white">Keamanan Akun (PIN &amp; Wajah)</div>
+                  <div className="text-xs font-bold text-white">Profil &amp; Data Pribadi</div>
                   <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
                     <span className="inline-flex items-center gap-1">
                       <KeyRound className="w-3 h-3" />
@@ -363,7 +369,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
                   is2faPartial ? 'bg-emerald-950 text-emerald-300 border border-emerald-700' : 'bg-amber-950 text-amber-300 border border-amber-700'
                 }`}
               >
-                {is2faPartial ? 'Kelola' : 'Aktifkan'}
+                {is2faPartial ? 'Buka' : 'Atur'}
               </span>
             </button>
 
@@ -382,14 +388,6 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab, currentFrame,
           </div>
         )}
       </header>
-
-      <SecuritySetupModal
-        isOpen={showSecurityModal}
-        onClose={() => setShowSecurityModal(false)}
-        hasPin={Boolean(user?.has_pin)}
-        hasFace={Boolean(user?.has_face)}
-        onUpdated={refreshUser}
-      />
     </>
   );
 };

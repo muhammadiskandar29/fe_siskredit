@@ -111,9 +111,9 @@ export const FaceIdRing: React.FC<FaceIdRingProps> = ({
         }`}
       />
 
-      {/* Circular Live Camera Viewport */}
+      {/* Circular Live Camera Viewport — crisp HD, zero hazy vignette */}
       <div
-        className={`relative rounded-full overflow-hidden bg-slate-950 shadow-2xl border-2 transition-colors duration-300 ${
+        className={`relative rounded-full overflow-hidden bg-slate-950 shadow-xl border-2 transition-colors duration-300 ${
           isSuccess
             ? 'border-emerald-400'
             : isError
@@ -122,32 +122,24 @@ export const FaceIdRing: React.FC<FaceIdRingProps> = ({
             ? 'border-cyan-400/80'
             : 'border-slate-700/80'
         }`}
-        style={{ width: size * 0.74, height: size * 0.74 }}
+        style={{ width: size * 0.77, height: size * 0.77 }}
       >
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
-          className="w-full h-full object-cover scale-x-[-1]"
+          className="w-full h-full object-cover scale-x-[-1] brightness-[1.04] contrast-[1.06]"
         />
 
-        {/* Subtle Inner Face Vignette */}
-        <div
-          className="pointer-events-none absolute inset-0 rounded-full"
-          style={{
-            boxShadow: 'inset 0 0 24px rgba(2, 6, 23, 0.55)',
-          }}
-        />
-
-        {/* Rotating Radar Sweep Overlay while Scanning / Matching */}
+        {/* Subtle Rotating Radar Edge Glow while Scanning / Matching */}
         {(sweepAnimation || isMatching) && !isSuccess && !isError && (
           <div
             className="pointer-events-none absolute inset-0 rounded-full"
             style={{
               background:
-                'conic-gradient(from 0deg, transparent 0deg, transparent 275deg, rgba(16,185,129,0.28) 345deg, rgba(52,211,153,0.55) 360deg)',
-              animation: `faceid-spin ${isMatching ? '1.2s' : '2.6s'} linear infinite`,
+                'conic-gradient(from 0deg, transparent 0deg, transparent 300deg, rgba(16,185,129,0.18) 345deg, rgba(52,211,153,0.4) 360deg)',
+              animation: `faceid-spin ${isMatching ? '1.2s' : '2.8s'} linear infinite`,
             }}
           />
         )}

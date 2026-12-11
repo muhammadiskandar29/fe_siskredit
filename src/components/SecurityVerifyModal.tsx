@@ -832,7 +832,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 guideAngleDeg={guideAngleDeg}
                 status={ringStatus}
                 sweepAnimation={!readyForAction || scanPhase === 'matching' || livenessStage === 'center'}
-                size={252}
+                size={224}
               />
 
               {/* Prominent Live Instruction */}

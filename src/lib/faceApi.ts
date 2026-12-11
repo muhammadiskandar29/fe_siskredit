@@ -113,8 +113,8 @@ export async function requestWebcamStream(): Promise<MediaStream> {
     return await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: { ideal: 'user' },
-        width: { ideal: 640 },
-        height: { ideal: 480 },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
       },
       audio: false,
     });

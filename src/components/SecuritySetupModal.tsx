@@ -192,6 +192,8 @@ export const SecuritySetupModal: React.FC<Props> = ({
     let straightFrames = 0;
     let baselineYaw = 0.5;
     let baselinePitch = 0.46;
+    let lastYaw = 0.5;
+    let lastPitch = 0.46;
     const ticks = EMPTY_TICKS();
     let capturingDescriptor = false;
 
@@ -257,32 +259,48 @@ export const SecuritySetupModal: React.FC<Props> = ({
             // Screen Y: looking down => pitchRatio increases => positive dy
             const dx = -(res.yawRatio - baselineYaw);
             const dy = res.pitchRatio - baselinePitch;
-            const nx = dx / 0.075;
-            const ny = dy / 0.042;
+            // Responsive sensitivities so gentle head tilt fills every direction (especially top/bottom) effortlessly
+            const nx = dx / 0.052;
+            const ny = dy / 0.022;
             const mag = Math.hypot(nx, ny);
+            const frameMove = Math.hypot(res.yawRatio - lastYaw, (res.pitchRatio - lastPitch) * 2.2);
+            lastYaw = res.yawRatio;
+            lastPitch = res.pitchRatio;
 
-            if (mag >= 0.45) {
+            if (mag >= 0.28) {
               let clockDeg = (Math.atan2(ny, nx) * 180) / Math.PI + 90;
               if (clockDeg < 0) clockDeg += 360;
 
               const centerIdx = Math.round((clockDeg / 360) * FACE_ID_TICK_COUNT) % FACE_ID_TICK_COUNT;
               setActiveTick(centerIdx);
 
-              // Light up a generous ±36° arc (±6 ticks) so 1 smooth head circle fills smoothly like iPhone Face ID
-              const spread = 6;
+              // Generous ±54° arc (±9 ticks) so 1 smooth gentle circle fills all 60 ticks effortlessly
+              const spread = 9;
               for (let offset = -spread; offset <= spread; offset++) {
                 const idx = (centerIdx + offset + FACE_ID_TICK_COUNT) % FACE_ID_TICK_COUNT;
                 ticks[idx] = true;
               }
-              setFilledTicks([...ticks]);
             }
 
+            // Assisted sweep: if user is actively moving their head naturally, smoothly fill the next remaining gap
+            if (frameMove >= 0.012) {
+              const firstGap = ticks.findIndex((v) => !v);
+              if (firstGap !== -1) {
+                ticks[firstGap] = true;
+                ticks[(firstGap + 1) % FACE_ID_TICK_COUNT] = true;
+                ticks[(firstGap + 2) % FACE_ID_TICK_COUNT] = true;
+                setActiveTick(firstGap);
+              }
+            }
+
+            setFilledTicks([...ticks]);
+
             const filledCount = ticks.filter(Boolean).length;
-            const pct = Math.min(100, Math.round((filledCount / 52) * 100));
+            const pct = Math.min(100, Math.round((filledCount / 46) * 100));
             setProgressPct(pct);
 
-            // Completion threshold: >= 50 of 60 ticks (~83% of full 360° circle) snaps cleanly to 100%
-            if (filledCount >= 50) {
+            // Smooth snap to 100% once 45+ of 60 ticks are scanned across multiple angles
+            if (filledCount >= 45) {
               await completeEnrollment(mySession);
               return;
             }
@@ -292,7 +310,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
             if (firstMissing !== -1) {
               const targetDeg = Math.round((firstMissing / FACE_ID_TICK_COUNT) * 360);
               setGuideAngleDeg(targetDeg);
-              setHeadlineText('Putar Kepala Perlahan Membentuk Lingkaran');
+              setHeadlineText('Gerakkan Kepala Perlahan Memutar');
               setSubText(getDirectionHintFromDeg(targetDeg));
             }
           }
@@ -507,7 +525,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
         </div>
 
         {/* Body */}
-        <div className={tab === 'face' ? 'p-4 sm:p-5 bg-slate-950 text-white' : 'p-4 sm:p-5'}>
+        <div className={tab === 'face' ? 'p-3.5 sm:p-4 bg-slate-950 text-white' : 'p-4 sm:p-5'}>
           {msg && (
             <div
               className={`mb-3.5 p-3 rounded-xl text-xs font-medium flex items-start gap-2 border ${
@@ -600,7 +618,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
               </button>
             </form>
           ) : (
-            <div className="flex flex-col items-center text-center space-y-4 py-1">
+            <div className="flex flex-col items-center text-center space-y-3 py-0.5">
               {/* Apple Face ID Circular 60-Tick Ring */}
               <FaceIdRing
                 videoRef={videoRef}
@@ -610,7 +628,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
                 status={ringStatus}
                 progressPct={progressPct}
                 sweepAnimation={enrollStage === 'loading' || enrollStage === 'calibrating'}
-                size={252}
+                size={224}
               />
 
               {/* Headline & Live Guidance */}

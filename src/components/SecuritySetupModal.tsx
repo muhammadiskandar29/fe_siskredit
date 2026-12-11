@@ -5,15 +5,16 @@ import { api } from '../services/api';
 import {
   attachAndPlayVideo,
   captureWatermarkedSelfie,
-  detectFaceWithGuidance,
+  detectFaceWithLiveness,
   extractFaceDescriptor,
   formatCameraError,
   isAllFaceModelsReady,
   loadFaceModels,
   requestWebcamStream,
 } from '../lib/faceApi';
+import { FACE_ID_TICK_COUNT, FaceIdRing, FaceIdRingStatus } from './FaceIdRing';
 import {
-  Camera,
+  AlertCircle,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -23,7 +24,6 @@ import {
   ScanFace,
   ShieldCheck,
   X,
-  AlertCircle,
 } from 'lucide-react';
 
 interface Props {
@@ -33,6 +33,22 @@ interface Props {
   hasFace: boolean;
   onUpdated: () => Promise<void> | void;
   initialTab?: 'pin' | 'face';
+}
+
+type EnrollStage = 'loading' | 'calibrating' | 'rotating' | 'saving' | 'done' | 'error';
+
+const EMPTY_TICKS = (): boolean[] => Array(FACE_ID_TICK_COUNT).fill(false);
+const FULL_TICKS = (): boolean[] => Array(FACE_ID_TICK_COUNT).fill(true);
+
+function getDirectionHintFromDeg(deg: number): string {
+  if (deg >= 330 || deg < 30) return 'Dongakkan wajah sedikit ke atas';
+  if (deg >= 30 && deg < 65) return 'Arahkan wajah ke kanan atas';
+  if (deg >= 65 && deg < 115) return 'Tengok perlahan ke kanan';
+  if (deg >= 115 && deg < 155) return 'Arahkan wajah ke kanan bawah';
+  if (deg >= 155 && deg < 205) return 'Tundukkan wajah sedikit ke bawah';
+  if (deg >= 205 && deg < 245) return 'Arahkan wajah ke kiri bawah';
+  if (deg >= 245 && deg < 295) return 'Tengok perlahan ke kiri';
+  return 'Arahkan wajah ke kiri atas';
 }
 
 export const SecuritySetupModal: React.FC<Props> = ({
@@ -50,19 +66,23 @@ export const SecuritySetupModal: React.FC<Props> = ({
   const [showPin, setShowPin] = useState(false);
   const [isSavingPin, setIsSavingPin] = useState(false);
 
-  // Face camera state
+  // iPhone Face ID Enrollment state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionRef = useRef(0);
+  const cachedDescriptorRef = useRef<number[] | null>(null);
+  const cachedPhotoRef = useRef<string | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(() => isAllFaceModelsReady());
-  const [statusLabel, setStatusLabel] = useState('Membuka kamera...');
-  const [faceDetected, setFaceDetected] = useState(false);
-  const [faceWellPositioned, setFaceWellPositioned] = useState(false);
-  const [guidanceText, setGuidanceText] = useState('Posisikan wajah lurus di dalam bingkai oval');
-  const [isEnrollingFace, setIsEnrollingFace] = useState(false);
+  const [enrollStage, setEnrollStage] = useState<EnrollStage>('loading');
+  const [filledTicks, setFilledTicks] = useState<boolean[]>(EMPTY_TICKS);
+  const [activeTick, setActiveTick] = useState<number | null>(null);
+  const [guideAngleDeg, setGuideAngleDeg] = useState<number | null>(null);
+  const [progressPct, setProgressPct] = useState(0);
+  const [headlineText, setHeadlineText] = useState('Menyiapkan kamera...');
+  const [subText, setSubText] = useState('Mohon tunggu sebentar');
   const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
 
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -75,7 +95,6 @@ export const SecuritySetupModal: React.FC<Props> = ({
       setNewPin('');
       setConfirmPin('');
       setCapturedPreview(null);
-      // Warm up face-api models in background as soon as modal opens (even on PIN tab!)
       loadFaceModels()
         .then(() => setModelsReady(true))
         .catch(() => {});
@@ -86,7 +105,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (isOpen && tab === 'face') {
-      startCamera();
+      startFaceIdEnrollment();
     } else {
       stopCamera();
     }
@@ -95,9 +114,9 @@ export const SecuritySetupModal: React.FC<Props> = ({
 
   const stopCamera = () => {
     sessionRef.current += 1;
-    if (detectTimerRef.current) {
-      clearTimeout(detectTimerRef.current);
-      detectTimerRef.current = null;
+    if (loopTimerRef.current) {
+      clearTimeout(loopTimerRef.current);
+      loopTimerRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -107,40 +126,205 @@ export const SecuritySetupModal: React.FC<Props> = ({
       videoRef.current.srcObject = null;
     }
     setCameraReady(false);
-    setFaceDetected(false);
-    setFaceWellPositioned(false);
   };
 
-  const scheduleDetectionLoop = (mySession: number) => {
+  const completeEnrollment = async (mySession: number) => {
+    if (sessionRef.current !== mySession) return;
+    setEnrollStage('saving');
+    setFilledTicks(FULL_TICKS());
+    setGuideAngleDeg(null);
+    setProgressPct(100);
+    setHeadlineText('Menyimpan Data Wajah...');
+    setSubText('Hampir selesai, mohon tunggu sebentar');
+
+    try {
+      let descriptor = cachedDescriptorRef.current;
+      let photo = cachedPhotoRef.current;
+
+      if ((!descriptor || descriptor.length !== 128) && videoRef.current) {
+        const extracted = await extractFaceDescriptor(videoRef.current);
+        if (extracted.detected && extracted.descriptor) {
+          descriptor = extracted.descriptor;
+          photo = captureWatermarkedSelfie(videoRef.current, 'VERIFIKASI WAJAH');
+        }
+      }
+
+      if (sessionRef.current !== mySession) return;
+
+      if (!descriptor || descriptor.length !== 128) {
+        setEnrollStage('error');
+        setMsg({
+          type: 'error',
+          text: 'Wajah belum terekam sempurna. Pastikan pencahayaan cukup lalu klik Ulangi Pemindaian.',
+        });
+        return;
+      }
+
+      if (photo) setCapturedPreview(photo);
+
+      const res = await api.post('/security/enroll-face', {
+        descriptor,
+        face_photo: photo,
+      });
+
+      if (sessionRef.current !== mySession) return;
+
+      if (res.data.success) {
+        setEnrollStage('done');
+        setHeadlineText('Verifikasi Wajah Aktif');
+        setSubText('Pemindaian wajah 360° berhasil disimpan ke akun Anda.');
+        setMsg({ type: 'success', text: res.data.message });
+        stopCamera();
+        await onUpdated();
+      }
+    } catch (err: any) {
+      if (sessionRef.current !== mySession) return;
+      setEnrollStage('error');
+      setMsg({
+        type: 'error',
+        text: err.response?.data?.message || 'Gagal menyimpan data wajah. Silakan ulangi pemindaian.',
+      });
+    }
+  };
+
+  const runEnrollmentLoop = (mySession: number) => {
+    let phase: 'calibrating' | 'rotating' = 'calibrating';
+    let straightFrames = 0;
+    let baselineYaw = 0.5;
+    let baselinePitch = 0.46;
+    const ticks = EMPTY_TICKS();
+    let capturingDescriptor = false;
+
+    setEnrollStage('calibrating');
+    setHeadlineText('Posisikan Wajah di Tengah Lingkaran');
+    setSubText('Hadap lurus terlebih dahulu untuk kalibrasi awal');
+
     const tick = async () => {
       if (sessionRef.current !== mySession) return;
+
       if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
         try {
-          const res = await detectFaceWithGuidance(videoRef.current);
+          const res = await detectFaceWithLiveness(videoRef.current);
           if (sessionRef.current !== mySession) return;
-          setFaceDetected(res.detected);
-          setFaceWellPositioned(res.wellPositioned);
-          setGuidanceText(res.guidance);
+
+          if (!res.detected) {
+            straightFrames = 0;
+            setHeadlineText('Posisikan Wajah di Dalam Lingkaran');
+            setSubText('Pastikan wajah terlihat jelas dengan pencahayaan cukup');
+          } else if (phase === 'calibrating') {
+            if (!res.wellPositioned) {
+              straightFrames = 0;
+              setHeadlineText(res.guidance);
+              setSubText('Posisikan wajah tepat di tengah lingkaran');
+            } else if (Math.abs(res.yawRatio - 0.5) > 0.12) {
+              straightFrames = 0;
+              setHeadlineText('Hadapkan Wajah Lurus ke Kamera');
+              setSubText('Tahan posisi lurus sebentar');
+            } else {
+              straightFrames += 1;
+              setHeadlineText('Tahan Posisi Lurus...');
+              setSubText('Merekam posisi wajah depan Anda');
+
+              // Extract crisp frontal descriptor once during calibration
+              if (!capturingDescriptor && !cachedDescriptorRef.current && videoRef.current) {
+                capturingDescriptor = true;
+                try {
+                  const ext = await extractFaceDescriptor(videoRef.current);
+                  if (ext.detected && ext.descriptor && sessionRef.current === mySession) {
+                    cachedDescriptorRef.current = ext.descriptor;
+                    cachedPhotoRef.current = captureWatermarkedSelfie(
+                      videoRef.current,
+                      'VERIFIKASI WAJAH'
+                    );
+                  }
+                } finally {
+                  capturingDescriptor = false;
+                }
+              }
+
+              if (straightFrames >= 2 && cachedDescriptorRef.current) {
+                baselineYaw = res.yawRatio;
+                baselinePitch = res.pitchRatio;
+                phase = 'rotating';
+                setEnrollStage('rotating');
+                setGuideAngleDeg(90);
+                setHeadlineText('Putar Kepala Perlahan Membentuk Lingkaran');
+                setSubText('Gerakkan wajah mengikuti lingkaran hingga semua garis menyala hijau');
+              }
+            }
+          } else if (phase === 'rotating') {
+            // Mirrored screen X: turning right => yawRatio decreases => positive dx
+            // Screen Y: looking down => pitchRatio increases => positive dy
+            const dx = -(res.yawRatio - baselineYaw);
+            const dy = res.pitchRatio - baselinePitch;
+            const nx = dx / 0.075;
+            const ny = dy / 0.042;
+            const mag = Math.hypot(nx, ny);
+
+            if (mag >= 0.45) {
+              let clockDeg = (Math.atan2(ny, nx) * 180) / Math.PI + 90;
+              if (clockDeg < 0) clockDeg += 360;
+
+              const centerIdx = Math.round((clockDeg / 360) * FACE_ID_TICK_COUNT) % FACE_ID_TICK_COUNT;
+              setActiveTick(centerIdx);
+
+              // Light up a generous ±36° arc (±6 ticks) so 1 smooth head circle fills smoothly like iPhone Face ID
+              const spread = 6;
+              for (let offset = -spread; offset <= spread; offset++) {
+                const idx = (centerIdx + offset + FACE_ID_TICK_COUNT) % FACE_ID_TICK_COUNT;
+                ticks[idx] = true;
+              }
+              setFilledTicks([...ticks]);
+            }
+
+            const filledCount = ticks.filter(Boolean).length;
+            const pct = Math.min(100, Math.round((filledCount / 52) * 100));
+            setProgressPct(pct);
+
+            // Completion threshold: >= 50 of 60 ticks (~83% of full 360° circle) snaps cleanly to 100%
+            if (filledCount >= 50) {
+              await completeEnrollment(mySession);
+              return;
+            }
+
+            // Guide user toward the first unfilled tick on the ring
+            const firstMissing = ticks.findIndex((v) => !v);
+            if (firstMissing !== -1) {
+              const targetDeg = Math.round((firstMissing / FACE_ID_TICK_COUNT) * 360);
+              setGuideAngleDeg(targetDeg);
+              setHeadlineText('Putar Kepala Perlahan Membentuk Lingkaran');
+              setSubText(getDirectionHintFromDeg(targetDeg));
+            }
+          }
         } catch {
           // ignore transient frame error
         }
       }
+
       if (sessionRef.current === mySession) {
-        detectTimerRef.current = setTimeout(tick, 600);
+        loopTimerRef.current = setTimeout(tick, 220);
       }
     };
-    detectTimerRef.current = setTimeout(tick, 250);
+
+    loopTimerRef.current = setTimeout(tick, 220);
   };
 
-  const startCamera = async () => {
+  const startFaceIdEnrollment = async () => {
     stopCamera();
     const mySession = ++sessionRef.current;
+    cachedDescriptorRef.current = null;
+    cachedPhotoRef.current = null;
 
     setMsg(null);
     setCapturedPreview(null);
-    setStatusLabel('Membuka kamera...');
+    setFilledTicks(EMPTY_TICKS());
+    setActiveTick(null);
+    setGuideAngleDeg(null);
+    setProgressPct(0);
+    setEnrollStage('loading');
+    setHeadlineText('Membuka Kamera...');
+    setSubText('Izinkan akses kamera pada perangkat Anda');
 
-    // 1. Open webcam immediately so preview is never black
     const cameraTask = (async () => {
       try {
         const stream = await requestWebcamStream();
@@ -156,32 +340,38 @@ export const SecuritySetupModal: React.FC<Props> = ({
         }
       } catch (err: any) {
         if (sessionRef.current !== mySession) return;
-        setMsg({
-          type: 'error',
-          text: formatCameraError(err),
-        });
+        setEnrollStage('error');
+        setHeadlineText('Kamera Tidak Dapat Diakses');
+        setSubText('Aktifkan izin kamera pada browser Anda');
+        setMsg({ type: 'error', text: formatCameraError(err) });
       }
     })();
 
-    // 2. Load all AI models cleanly without competing inference loop, THEN start guidance loop
     const modelTask = (async () => {
       try {
         await loadFaceModels((progress) => {
-          if (sessionRef.current === mySession) setStatusLabel(progress);
+          if (sessionRef.current === mySession) {
+            setHeadlineText(progress);
+            setSubText('Menyiapkan pemindaian wajah');
+          }
         });
         if (sessionRef.current !== mySession) return;
         setModelsReady(true);
-        scheduleDetectionLoop(mySession);
       } catch {
         if (sessionRef.current !== mySession) return;
+        setEnrollStage('error');
         setMsg({
           type: 'error',
-          text: 'Gagal menyiapkan kamera verifikasi. Periksa koneksi internet Anda lalu klik Muat Ulang.',
+          text: 'Gagal menyiapkan kamera verifikasi. Periksa koneksi internet Anda lalu klik Ulangi.',
         });
       }
     })();
 
     await Promise.all([cameraTask, modelTask]);
+
+    if (sessionRef.current === mySession && streamRef.current) {
+      runEnrollmentLoop(mySession);
+    }
   };
 
   const handleSavePin = async (e: React.FormEvent) => {
@@ -217,53 +407,22 @@ export const SecuritySetupModal: React.FC<Props> = ({
     }
   };
 
-  const handleEnrollFace = async () => {
-    if (!videoRef.current || !cameraReady || !modelsReady) return;
-    setMsg(null);
-    setIsEnrollingFace(true);
-
-    try {
-      const extracted = await extractFaceDescriptor(videoRef.current);
-      if (!extracted.detected || !extracted.descriptor) {
-        setMsg({
-          type: 'error',
-          text: 'Wajah belum terlihat jelas. Pastikan wajah menghadap kamera dengan pencahayaan cukup lalu klik Rekam lagi.',
-        });
-        setIsEnrollingFace(false);
-        return;
-      }
-
-      const photo = captureWatermarkedSelfie(videoRef.current, 'VERIFIKASI WAJAH');
-      setCapturedPreview(photo);
-
-      const res = await api.post('/security/enroll-face', {
-        descriptor: extracted.descriptor,
-        face_photo: photo,
-      });
-
-      if (res.data.success) {
-        setMsg({ type: 'success', text: res.data.message });
-        await onUpdated();
-      }
-    } catch (err: any) {
-      setMsg({ type: 'error', text: err.response?.data?.message || 'Gagal mendaftarkan data wajah.' });
-    } finally {
-      setIsEnrollingFace(false);
-    }
-  };
-
   if (!isOpen) return null;
 
-  const isFullyReady = cameraReady && modelsReady;
-  const pillText = !cameraReady
-    ? 'Membuka kamera...'
-    : !modelsReady
-    ? statusLabel || 'Menyiapkan verifikasi wajah...'
-    : guidanceText;
+  const ringStatus: FaceIdRingStatus =
+    enrollStage === 'done'
+      ? 'success'
+      : enrollStage === 'error'
+      ? 'error'
+      : enrollStage === 'saving'
+      ? 'matching'
+      : enrollStage === 'rotating'
+      ? 'active'
+      : 'scanning';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full max-h-[92dvh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full max-h-[94dvh] overflow-y-auto">
         {/* Sticky Header */}
         <div className="sticky top-0 z-10 bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white">
           <div className="flex items-center gap-3">
@@ -288,7 +447,7 @@ export const SecuritySetupModal: React.FC<Props> = ({
           <div className="flex items-center justify-between bg-white px-3 py-1.5 rounded-xl border border-slate-200">
             <span className="text-slate-600 font-medium flex items-center gap-1.5">
               <KeyRound className="w-3.5 h-3.5 text-slate-500" />
-              PIN 6-Digit
+              PIN 6 Digit
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -348,19 +507,23 @@ export const SecuritySetupModal: React.FC<Props> = ({
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5">
+        <div className={tab === 'face' ? 'p-4 sm:p-5 bg-slate-950 text-white' : 'p-4 sm:p-5'}>
           {msg && (
             <div
               className={`mb-3.5 p-3 rounded-xl text-xs font-medium flex items-start gap-2 border ${
                 msg.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  ? tab === 'face'
+                    ? 'bg-emerald-950/90 border-emerald-700 text-emerald-200'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : tab === 'face'
+                  ? 'bg-rose-950/90 border-rose-700 text-rose-200'
                   : 'bg-rose-50 border-rose-200 text-rose-800'
               }`}
             >
               {msg.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
               ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
               )}
               <span>{msg.text}</span>
             </div>
@@ -437,101 +600,91 @@ export const SecuritySetupModal: React.FC<Props> = ({
               </button>
             </form>
           ) : (
-            <div className="space-y-3">
-              {/* Clear Step Instructions */}
-              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
-                <span><strong>1.</strong> Posisikan wajah di tengah oval</span>
-                <span className="text-slate-300">•</span>
-                <span><strong>2.</strong> Pastikan cahaya cukup</span>
-                <span className="text-slate-300">•</span>
-                <span><strong>3.</strong> Klik tombol <strong>Rekam</strong></span>
+            <div className="flex flex-col items-center text-center space-y-4 py-1">
+              {/* Apple Face ID Circular 60-Tick Ring */}
+              <FaceIdRing
+                videoRef={videoRef}
+                filledTicks={filledTicks}
+                activeTick={activeTick}
+                guideAngleDeg={guideAngleDeg}
+                status={ringStatus}
+                progressPct={progressPct}
+                sweepAnimation={enrollStage === 'loading' || enrollStage === 'calibrating'}
+                size={252}
+              />
+
+              {/* Headline & Live Guidance */}
+              <div className="space-y-1 max-w-xs">
+                <div className="text-sm font-bold text-white flex items-center justify-center gap-1.5">
+                  {(enrollStage === 'loading' || enrollStage === 'saving') && (
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
+                  )}
+                  <span>{headlineText}</span>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">{subText}</p>
               </div>
 
-              {/* Live Camera Viewport */}
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[250px] sm:max-h-[280px] w-full flex items-center justify-center border border-slate-200">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover scale-x-[-1]"
-                />
-
-                {/* Oval Face Alignment Guide */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div
-                    className={`w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed transition-colors duration-300 ${
-                      faceWellPositioned
-                        ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
-                        : faceDetected
-                        ? 'border-amber-300'
-                        : 'border-white/60'
-                    }`}
-                  />
-                </div>
-
-                {/* Live Guidance Pill */}
-                <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-center">
-                  <span
-                    className={`px-3 py-1 rounded-full text-[11px] font-bold backdrop-blur-md border flex items-center gap-1.5 ${
-                      !isFullyReady
-                        ? 'bg-slate-900/85 text-slate-100 border-slate-700'
-                        : faceWellPositioned
-                        ? 'bg-emerald-600/95 text-white border-emerald-400'
-                        : 'bg-amber-500/95 text-white border-amber-300'
-                    }`}
-                  >
-                    {!isFullyReady && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
-                    {isFullyReady && faceWellPositioned && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                    <span>{pillText}</span>
-                  </span>
-                </div>
-              </div>
-
-              {capturedPreview && (
-                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <img
-                    src={capturedPreview}
-                    alt="Hasil Rekam Wajah"
-                    className="w-16 h-12 rounded-lg object-cover border border-emerald-300"
-                  />
-                  <div className="text-[11px] text-emerald-900">
-                    <div className="font-bold">Data Wajah Berhasil Disimpan</div>
-                    <div className="text-emerald-700">Verifikasi wajah kini aktif untuk melindungi akun Anda.</div>
+              {/* Subtle Progress Bar during 360° Rotation */}
+              {enrollStage === 'rotating' && (
+                <div className="w-48 space-y-1">
+                  <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-emerald-300 rounded-full transition-all duration-200"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] font-semibold text-emerald-400 tracking-wide">
+                    Pemindaian Wajah • {progressPct}%
                   </div>
                 </div>
               )}
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={startCamera}
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Muat Ulang</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleEnrollFace}
-                  disabled={!isFullyReady || isEnrollingFace}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
-                >
-                  {isEnrollingFace || (!modelsReady && cameraReady) ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Camera className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isEnrollingFace
-                      ? 'Menyimpan Data Wajah...'
-                      : !modelsReady && cameraReady
-                      ? 'Menyiapkan Kamera...'
-                      : hasFace
-                      ? 'Perbarui Data Wajah'
-                      : 'Simpan & Aktifkan Verifikasi Wajah'}
-                  </span>
-                </button>
+              {/* Saved Preview Badge */}
+              {capturedPreview && enrollStage === 'done' && (
+                <div className="w-full flex items-center gap-3 p-2.5 rounded-xl bg-emerald-950/70 border border-emerald-800 text-left">
+                  <img
+                    src={capturedPreview}
+                    alt="Data Wajah Tersimpan"
+                    className="w-14 h-11 rounded-lg object-cover border border-emerald-600/60 shrink-0"
+                  />
+                  <div className="text-[11px]">
+                    <div className="font-bold text-emerald-200">Data Wajah Berhasil Disimpan</div>
+                    <div className="text-emerald-400/90">Verifikasi wajah kini aktif untuk melindungi akun Anda.</div>
+                  </div>
+                </div>
+              )}
+
+              {/* Clean Footer Action */}
+              <div className="w-full flex items-center justify-center gap-2 pt-1">
+                {enrollStage === 'done' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={startFaceIdEnrollment}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Pindai Ulang</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+                    >
+                      Selesai
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startFaceIdEnrollment}
+                    disabled={!cameraReady && !modelsReady && enrollStage === 'loading'}
+                    className="px-4 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Ulangi Pemindaian</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

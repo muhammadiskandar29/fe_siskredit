@@ -15,6 +15,7 @@ import {
   loadFaceModels,
   requestWebcamStream,
 } from '../lib/faceApi';
+import { FACE_ID_TICK_COUNT, FaceIdRing, FaceIdRingStatus } from './FaceIdRing';
 import {
   AlertCircle,
   ArrowLeft,
@@ -60,6 +61,10 @@ type LivenessStage = 'center' | 'turn' | 'mouth' | 'final_center' | 'done';
 const MAX_AUTO_ATTEMPTS = 3;
 const LIVENESS_TIMEOUT_MS = 28000;
 
+function makeFilledTicks(count: number): boolean[] {
+  return Array.from({ length: FACE_ID_TICK_COUNT }, (_, i) => i < count);
+}
+
 export const SecurityVerifyModal: React.FC<Props> = ({
   isOpen,
   title,
@@ -91,7 +96,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Camera & Active Liveness state
+  // Camera & iPhone Face ID Active Liveness state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -102,12 +107,13 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   const [cameraReady, setCameraReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(() => isAllFaceModelsReady());
   const [statusLabel, setStatusLabel] = useState('Membuka kamera...');
-  const [faceDetected, setFaceDetected] = useState(false);
   const [faceWellPositioned, setFaceWellPositioned] = useState(false);
-  const [guidanceText, setGuidanceText] = useState('Posisikan wajah lurus di dalam bingkai oval');
+  const [guidanceText, setGuidanceText] = useState('Posisikan wajah lurus di dalam lingkaran');
   const [scanPhase, setScanPhase] = useState<AutoScanPhase>('init');
   const [livenessStage, setLivenessStage] = useState<LivenessStage>('center');
   const [turnDirection, setTurnDirection] = useState<'left' | 'right'>('left');
+  const [filledTicks, setFilledTicks] = useState<boolean[]>(() => makeFilledTicks(0));
+  const [guideAngleDeg, setGuideAngleDeg] = useState<number | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -118,6 +124,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       setIsVerifying(false);
       setScanPhase('init');
       setLivenessStage('center');
+      setFilledTicks(makeFilledTicks(0));
+      setGuideAngleDeg(null);
       failCountRef.current = 0;
       matchingLockRef.current = false;
       if (hasFace) {
@@ -154,12 +162,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       videoRef.current.srcObject = null;
     }
     setCameraReady(false);
-    setFaceDetected(false);
     setFaceWellPositioned(false);
   };
 
   /**
-   * Automatic hands-free face matching AFTER passing 3D active liveness challenges.
+   * Automatic hands-free face matching AFTER passing 3-step anti-photo live presence.
    */
   const runAutoFaceMatch = async (
     mySession: number,
@@ -174,6 +181,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     if (matchingLockRef.current || sessionRef.current !== mySession || !videoRef.current) return;
     matchingLockRef.current = true;
     setScanPhase('matching');
+    setFilledTicks(makeFilledTicks(FACE_ID_TICK_COUNT));
+    setGuideAngleDeg(null);
     setError(null);
 
     try {
@@ -203,6 +212,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       if (res.data.success) {
         setScanPhase('matched');
         setLivenessStage('done');
+        setFilledTicks(makeFilledTicks(FACE_ID_TICK_COUNT));
         setSuccessMsg(res.data.message);
         stopCamera();
         setTimeout(() => {
@@ -244,16 +254,18 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   };
 
   /**
-   * 3-Step Active Liveness Loop (blocks phone/printed photo spoofing):
-   * 1. Hadap lurus (kalibrasi baseline)
-   * 2. Tengok perlahan ke KIRI atau KANAN (acak setiap sesi)
-   * 3. Buka mulut sebentar → lalu hadap lurus kembali untuk verifikasi otomatis
+   * iPhone Face ID Circular Verification + 3-Step Anti-Photo Presence:
+   * 1. Hadap Lurus (0 -> 20 ticks)
+   * 2. Tengok Kiri/Kanan acak (20 -> 40 ticks)
+   * 3. Buka Mulut sebentar (40 -> 60 ticks) -> otomatis cocokkan wajah!
    */
   const scheduleLivenessLoop = (mySession: number) => {
     const dir: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
     setTurnDirection(dir);
     setLivenessStage('center');
     setScanPhase('liveness');
+    setFilledTicks(makeFilledTicks(0));
+    setGuideAngleDeg(null);
 
     let stage: LivenessStage = 'center';
     let centerFrames = 0;
@@ -268,7 +280,6 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       if (sessionRef.current !== mySession) return;
       if (matchingLockRef.current) return;
 
-      // Timeout protection if static photo sits in front of camera unable to perform movements
       if (Date.now() - sessionStart > LIVENESS_TIMEOUT_MS) {
         setScanPhase('paused');
         setError(
@@ -282,12 +293,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
           const res = await detectFaceWithLiveness(videoRef.current);
           if (sessionRef.current !== mySession) return;
 
-          setFaceDetected(res.detected);
           setFaceWellPositioned(res.wellPositioned);
 
           if (!res.detected) {
             centerFrames = 0;
-            setGuidanceText('Posisikan wajah lurus di dalam bingkai oval');
+            setGuidanceText('Posisikan wajah di dalam lingkaran');
           } else if (stage === 'center') {
             if (!res.wellPositioned) {
               centerFrames = 0;
@@ -300,6 +310,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
               setGuidanceText('Tutup mulut & hadap lurus sebentar');
             } else {
               centerFrames += 1;
+              setFilledTicks(makeFilledTicks(centerFrames * 10));
               setGuidanceText('Tahan posisi lurus sebentar...');
               if (centerFrames >= 2) {
                 baselineYaw = res.yawRatio;
@@ -307,17 +318,22 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 startedAt = Date.now();
                 stage = 'turn';
                 setLivenessStage('turn');
+                setFilledTicks(makeFilledTicks(20));
+                // Visual golden dot on Left (270°) or Right (90°) of circular ring
+                setGuideAngleDeg(dir === 'left' ? 270 : 90);
                 setGuidanceText(
                   dir === 'left' ? 'Tengok perlahan ke KIRI' : 'Tengok perlahan ke KANAN'
                 );
               }
             }
           } else if (stage === 'turn') {
-            // In mirrored selfie view: turning left shifts raw nose toward jawRight (yawRatio increases);
-            // turning right shifts raw nose toward jawLeft (yawRatio decreases).
             const delta =
               dir === 'left' ? res.yawRatio - baselineYaw : baselineYaw - res.yawRatio;
             if (delta > maxYawDelta) maxYawDelta = delta;
+
+            // Smooth partial tick progress between 20 and 40 as head turns
+            const ratio = Math.min(1, Math.max(0, delta / 0.105));
+            setFilledTicks(makeFilledTicks(20 + Math.round(ratio * 20)));
 
             const passedTurn =
               delta >= 0.105 || (dir === 'left' ? res.yawRatio >= 0.61 : res.yawRatio <= 0.39);
@@ -326,6 +342,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
               maxYawDelta = Math.max(maxYawDelta, 0.11);
               stage = 'mouth';
               setLivenessStage('mouth');
+              setFilledTicks(makeFilledTicks(40));
+              setGuideAngleDeg(180); // Bottom of ring for mouth cue
               setGuidanceText("Buka mulut sebentar (seperti mengucap 'A')");
             } else {
               setGuidanceText(
@@ -336,11 +354,16 @@ export const SecurityVerifyModal: React.FC<Props> = ({
             const mouthDelta = res.mouthOpenRatio - baselineMouth;
             if (mouthDelta > maxMouthDelta) maxMouthDelta = mouthDelta;
 
+            const ratio = Math.min(1, Math.max(0, mouthDelta / 0.11));
+            setFilledTicks(makeFilledTicks(40 + Math.round(ratio * 16)));
+
             const passedMouth = res.mouthOpenRatio >= 0.24 && mouthDelta >= 0.11;
             if (passedMouth) {
               stage = 'final_center';
               setLivenessStage('final_center');
-              setGuidanceText('Bagus! Sekarang hadap lurus kembali...');
+              setFilledTicks(makeFilledTicks(56));
+              setGuideAngleDeg(null);
+              setGuidanceText('Bagus! Hadap lurus kembali...');
             } else {
               setGuidanceText("Buka mulut sebentar (seperti mengucap 'A')");
             }
@@ -373,11 +396,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
       }
 
       if (sessionRef.current === mySession && !matchingLockRef.current) {
-        detectTimerRef.current = setTimeout(tick, 340);
+        detectTimerRef.current = setTimeout(tick, 320);
       }
     };
 
-    detectTimerRef.current = setTimeout(tick, 250);
+    detectTimerRef.current = setTimeout(tick, 240);
   };
 
   const scheduleSelfieFallbackLoop = (mySession: number) => {
@@ -388,18 +411,18 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         try {
           const res = await detectFaceWithGuidance(videoRef.current);
           if (sessionRef.current !== mySession) return;
-          setFaceDetected(res.detected);
           setFaceWellPositioned(res.wellPositioned);
+          setFilledTicks(makeFilledTicks(res.wellPositioned ? FACE_ID_TICK_COUNT : res.detected ? 24 : 0));
           setGuidanceText(res.guidance);
         } catch {
           // ignore transient frame error
         }
       }
       if (sessionRef.current === mySession) {
-        detectTimerRef.current = setTimeout(tick, 550);
+        detectTimerRef.current = setTimeout(tick, 500);
       }
     };
-    detectTimerRef.current = setTimeout(tick, 300);
+    detectTimerRef.current = setTimeout(tick, 280);
   };
 
   const startCamera = async () => {
@@ -412,6 +435,8 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     setSuccessMsg(null);
     setScanPhase('init');
     setLivenessStage('center');
+    setFilledTicks(makeFilledTicks(0));
+    setGuideAngleDeg(null);
     setStatusLabel('Membuka kamera...');
 
     const cameraTask = (async () => {
@@ -536,7 +561,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
     try {
       const det = await detectFaceOnly(videoRef.current);
       if (!det.detected) {
-        setError('Wajah belum terlihat jelas. Posisikan wajah di tengah oval dengan pencahayaan cukup.');
+        setError('Wajah belum terlihat jelas. Posisikan wajah di tengah lingkaran dengan pencahayaan cukup.');
         setIsVerifying(false);
         return;
       }
@@ -546,6 +571,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         purpose === 'loan_application' ? 'VERIFIKASI PENGAJUAN' : 'VERIFIKASI WAJAH'
       );
 
+      setScanPhase('matched');
       setSuccessMsg('Foto verifikasi wajah berhasil diambil.');
       stopCamera();
       setTimeout(() => {
@@ -554,7 +580,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
           selfie_photo: selfiePhoto,
           similarity_pct: det.confidence,
         });
-      }, 450);
+      }, 650);
     } catch (err: any) {
       setError(err?.message || 'Gagal mengambil foto verifikasi wajah.');
     } finally {
@@ -565,58 +591,47 @@ export const SecurityVerifyModal: React.FC<Props> = ({
   if (!isOpen) return null;
 
   const readyForAction = cameraReady && modelsReady;
+  const isFaceScreen = mode === 'face' && showFaceOption;
 
-  const pillText = !cameraReady
-    ? 'Membuka kamera...'
+  const headlineText = !cameraReady
+    ? 'Membuka Kamera...'
     : !modelsReady
-    ? statusLabel || 'Menyiapkan verifikasi wajah...'
+    ? statusLabel || 'Menyiapkan Verifikasi Wajah...'
     : scanPhase === 'matching'
-    ? 'Memverifikasi identitas Anda...'
+    ? 'Memverifikasi Identitas Anda...'
     : scanPhase === 'matched'
-    ? 'Wajah Cocok — Verifikasi Berhasil'
+    ? 'Verifikasi Wajah Berhasil'
     : scanPhase === 'rejected'
-    ? 'Wajah Tidak Cocok — Memindai ulang...'
+    ? 'Wajah Tidak Cocok'
     : scanPhase === 'paused'
-    ? 'Verifikasi Wajah Dijeda'
+    ? 'Verifikasi Dijeda'
     : guidanceText;
 
-  const ovalRingClass =
+  const ringStatus: FaceIdRingStatus =
     scanPhase === 'matched'
-      ? 'border-emerald-400 border-solid shadow-[0_0_30px_rgba(52,211,153,0.75)]'
+      ? 'success'
       : scanPhase === 'rejected' || scanPhase === 'paused'
-      ? 'border-rose-500 border-solid shadow-[0_0_25px_rgba(244,63,94,0.65)]'
+      ? 'error'
       : scanPhase === 'matching'
-      ? 'border-cyan-400 border-solid shadow-[0_0_25px_rgba(34,211,238,0.65)] animate-pulse'
-      : livenessStage === 'turn' || livenessStage === 'mouth'
-      ? 'border-amber-400 border-solid shadow-[0_0_24px_rgba(251,191,36,0.5)]'
-      : faceWellPositioned
-      ? 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.5)]'
-      : faceDetected
-      ? 'border-amber-300'
-      : 'border-white/60';
+      ? 'matching'
+      : readyForAction
+      ? 'active'
+      : 'scanning';
 
-  const pillClass =
-    !readyForAction
-      ? 'bg-slate-900/85 text-slate-100 border-slate-700'
-      : scanPhase === 'matched'
-      ? 'bg-emerald-600/95 text-white border-emerald-400'
-      : scanPhase === 'rejected' || scanPhase === 'paused'
-      ? 'bg-rose-600/95 text-white border-rose-400'
-      : scanPhase === 'matching'
-      ? 'bg-cyan-600/95 text-white border-cyan-300'
-      : livenessStage === 'turn' || livenessStage === 'mouth'
-      ? 'bg-amber-500/95 text-white border-amber-300'
-      : faceWellPositioned
-      ? 'bg-emerald-600/95 text-white border-emerald-400'
-      : 'bg-slate-900/85 text-white border-slate-600';
-
-  const step1Done = livenessStage === 'turn' || livenessStage === 'mouth' || livenessStage === 'final_center' || livenessStage === 'done';
-  const step2Done = livenessStage === 'mouth' || livenessStage === 'final_center' || livenessStage === 'done';
+  const step1Done =
+    livenessStage === 'turn' ||
+    livenessStage === 'mouth' ||
+    livenessStage === 'final_center' ||
+    livenessStage === 'done';
+  const step2Done =
+    livenessStage === 'mouth' ||
+    livenessStage === 'final_center' ||
+    livenessStage === 'done';
   const step3Done = livenessStage === 'final_center' || livenessStage === 'done';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full max-h-[92dvh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full max-h-[94dvh] overflow-y-auto">
         {/* Sticky Header */}
         <div className="sticky top-0 z-10 bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white">
           <div className="flex items-center gap-3">
@@ -636,9 +651,15 @@ export const SecurityVerifyModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Switcher bar when already inside one method & both methods are active */}
+        {/* Method Switcher Bar */}
         {hasBothOptions && mode !== 'choose' && (
-          <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+          <div
+            className={`px-4 py-2 border-b flex items-center justify-between text-xs ${
+              isFaceScreen
+                ? 'bg-slate-900/95 border-slate-800 text-slate-300'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}
+          >
             <button
               type="button"
               onClick={() => {
@@ -646,7 +667,9 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 setSuccessMsg(null);
                 setMode('choose');
               }}
-              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-semibold transition"
+              className={`inline-flex items-center gap-1.5 font-semibold transition ${
+                isFaceScreen ? 'hover:text-white' : 'hover:text-slate-900'
+              }`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Pilih metode lain</span>
@@ -658,7 +681,11 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                 setSuccessMsg(null);
                 setMode(mode === 'face' ? 'pin' : 'face');
               }}
-              className="text-emerald-700 hover:text-emerald-800 font-bold transition"
+              className={`font-bold transition ${
+                isFaceScreen
+                  ? 'text-emerald-400 hover:text-emerald-300'
+                  : 'text-emerald-700 hover:text-emerald-800'
+              }`}
             >
               {mode === 'face' ? 'Gunakan PIN 6 Digit' : 'Gunakan Verifikasi Wajah'}
             </button>
@@ -666,17 +693,29 @@ export const SecurityVerifyModal: React.FC<Props> = ({
         )}
 
         {/* Body */}
-        <div className="p-4 sm:p-5">
+        <div className={isFaceScreen ? 'p-4 sm:p-5 bg-slate-950 text-white' : 'p-4 sm:p-5'}>
           {error && (
-            <div className="mb-3.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <div
+              className={`mb-3.5 p-3 rounded-xl text-xs font-medium flex items-start gap-2 border ${
+                isFaceScreen
+                  ? 'bg-rose-950/90 border-rose-700 text-rose-200'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
               <span>{error}</span>
             </div>
           )}
 
           {successMsg && (
-            <div className="mb-3.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            <div
+              className={`mb-3.5 p-3 rounded-xl text-xs font-medium flex items-start gap-2 border ${
+                isFaceScreen
+                  ? 'bg-emerald-950/90 border-emerald-700 text-emerald-200'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
               <span>{successMsg}</span>
             </div>
           )}
@@ -785,112 +824,95 @@ export const SecurityVerifyModal: React.FC<Props> = ({
               </button>
             </form>
           ) : (
-            <div className="space-y-3">
-              <p className="text-xs text-slate-500 text-center">
-                {hasFace
-                  ? 'Ikuti panduan gerakan singkat di bawah ini secara langsung di depan kamera.'
-                  : 'Posisikan wajah Anda di tengah bingkai oval untuk mengambil foto verifikasi.'}
-              </p>
+            <div className="flex flex-col items-center text-center space-y-4 py-1">
+              {/* Apple Face ID Circular 60-Tick Ring */}
+              <FaceIdRing
+                videoRef={videoRef}
+                filledTicks={filledTicks}
+                guideAngleDeg={guideAngleDeg}
+                status={ringStatus}
+                sweepAnimation={!readyForAction || scanPhase === 'matching' || livenessStage === 'center'}
+                size={252}
+              />
 
-              {/* 3-Step Live Presence Progress Strip (only for enrolled face verification) */}
+              {/* Prominent Live Instruction */}
+              <div className="space-y-1 max-w-xs">
+                <div className="text-sm font-bold text-white flex items-center justify-center gap-1.5">
+                  {(!readyForAction || scanPhase === 'matching') && (
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
+                  )}
+                  {scanPhase === 'liveness' && livenessStage === 'turn' && turnDirection === 'left' && (
+                    <ArrowLeft className="w-4 h-4 text-amber-400 animate-pulse shrink-0" />
+                  )}
+                  {scanPhase === 'liveness' && livenessStage === 'turn' && turnDirection === 'right' && (
+                    <ArrowRight className="w-4 h-4 text-amber-400 animate-pulse shrink-0" />
+                  )}
+                  {scanPhase === 'liveness' && livenessStage === 'mouth' && (
+                    <Smile className="w-4 h-4 text-amber-400 animate-pulse shrink-0" />
+                  )}
+                  <span>{headlineText}</span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {hasFace
+                    ? scanPhase === 'matched'
+                      ? 'Identitas terkonfirmasi, mengalihkan...'
+                      : 'Ikuti panduan gerakan secara langsung di depan kamera'
+                    : faceWellPositioned
+                    ? 'Posisi wajah pas — klik tombol di bawah untuk melanjutkan'
+                    : 'Posisikan wajah Anda tepat di tengah lingkaran'}
+                </p>
+              </div>
+
+              {/* Sleek 3-Step Dark Progress Pills (enrolled face verification) */}
               {hasFace && (
-                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold">
+                <div className="w-full grid grid-cols-3 gap-1.5 text-[10px] font-bold">
                   <div
-                    className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition ${
+                    className={`px-2 py-1.5 rounded-xl border flex items-center justify-center gap-1 transition ${
                       step1Done
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        ? 'bg-emerald-950/90 border-emerald-700 text-emerald-300'
                         : livenessStage === 'center' && readyForAction
-                        ? 'bg-slate-900 border-slate-900 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                        ? 'bg-slate-800 border-emerald-500/60 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-500'
                     }`}
                   >
                     {step1Done && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-                    <span>1. Hadap Lurus</span>
+                    <span>1. Lurus</span>
                   </div>
                   <div
-                    className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition ${
+                    className={`px-2 py-1.5 rounded-xl border flex items-center justify-center gap-1 transition ${
                       step2Done
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        ? 'bg-emerald-950/90 border-emerald-700 text-emerald-300'
                         : livenessStage === 'turn'
-                        ? 'bg-amber-500 border-amber-500 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-500'
                     }`}
                   >
                     {step2Done && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-                    <span>2. {turnDirection === 'left' ? 'Tengok Kiri' : 'Tengok Kanan'}</span>
+                    <span>2. {turnDirection === 'left' ? 'Kiri' : 'Kanan'}</span>
                   </div>
                   <div
-                    className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition ${
+                    className={`px-2 py-1.5 rounded-xl border flex items-center justify-center gap-1 transition ${
                       step3Done
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        ? 'bg-emerald-950/90 border-emerald-700 text-emerald-300'
                         : livenessStage === 'mouth'
-                        ? 'bg-amber-500 border-amber-500 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-500'
                     }`}
                   >
                     {step3Done && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-                    <span>3. Buka Mulut</span>
+                    <span>3. Mulut</span>
                   </div>
                 </div>
               )}
 
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] max-h-[250px] sm:max-h-[270px] w-full flex items-center justify-center border border-slate-200">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover scale-x-[-1]"
-                />
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div
-                    className={`w-36 h-48 sm:w-40 sm:h-52 rounded-full border-2 border-dashed transition-all duration-300 ${ovalRingClass}`}
-                  />
-                </div>
-                <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-center">
-                  <span
-                    className={`px-3 py-1 rounded-full text-[11px] font-bold backdrop-blur-md border flex items-center gap-1.5 ${pillClass}`}
-                  >
-                    {(!readyForAction || scanPhase === 'matching') && (
-                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                    )}
-                    {scanPhase === 'matched' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                    {(scanPhase === 'rejected' || scanPhase === 'paused') && (
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    {scanPhase === 'liveness' && livenessStage === 'turn' && turnDirection === 'left' && (
-                      <ArrowLeft className="w-3.5 h-3.5 shrink-0 animate-pulse" />
-                    )}
-                    {scanPhase === 'liveness' && livenessStage === 'turn' && turnDirection === 'right' && (
-                      <ArrowRight className="w-3.5 h-3.5 shrink-0 animate-pulse" />
-                    )}
-                    {scanPhase === 'liveness' && livenessStage === 'mouth' && (
-                      <Smile className="w-3.5 h-3.5 shrink-0 animate-pulse" />
-                    )}
-                    <span>{pillText}</span>
-                  </span>
-                </div>
-              </div>
-
+              {/* Bottom Controls */}
               {hasFace ? (
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                    <ScanFace className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      {scanPhase === 'paused'
-                        ? hasPin
-                          ? 'Silakan pindai ulang atau gunakan PIN.'
-                          : 'Klik Pindai Ulang untuk mencoba lagi.'
-                        : scanPhase === 'matched'
-                        ? 'Identitas terkonfirmasi, mengalihkan...'
-                        : 'Verifikasi berjalan otomatis setelah gerakan selesai'}
-                    </span>
-                  </div>
+                <div className="w-full flex items-center justify-center gap-2 pt-1">
                   {scanPhase === 'paused' ? (
                     <button
                       type="button"
                       onClick={handleRetryAutoScan}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+                      className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>Pindai Ulang</span>
@@ -899,20 +921,19 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={startCamera}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-semibold flex items-center gap-1 shrink-0"
-                      title="Muat ulang kamera"
+                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition"
                     >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Muat Ulang</span>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Muat Ulang Kamera</span>
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="flex gap-2">
+                <div className="w-full flex gap-2 pt-1">
                   <button
                     type="button"
                     onClick={startCamera}
-                    className="px-3 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5"
                     title="Muat ulang kamera"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
@@ -922,7 +943,7 @@ export const SecurityVerifyModal: React.FC<Props> = ({
                     type="button"
                     onClick={handleCaptureSelfieFallback}
                     disabled={!readyForAction || isVerifying}
-                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
                   >
                     {isVerifying || (!readyForAction && cameraReady) ? (
                       <Loader2 className="w-4 h-4 animate-spin" />

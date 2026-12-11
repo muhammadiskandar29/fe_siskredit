@@ -194,6 +194,8 @@ export interface FaceLivenessMetrics {
   guidance: string;
   /** Normalized 3D nose-to-jaw horizontal ratio: ~0.50 straight, >0.60 turned left (mirror), <0.40 turned right (mirror) */
   yawRatio: number;
+  /** Normalized 3D nose vertical ratio between eyes and chin: ~0.46 straight, smaller when looking up, larger when looking down */
+  pitchRatio: number;
   /** Inner-lip vertical opening divided by mouth width: ~0.04-0.14 closed, >0.26 open */
   mouthOpenRatio: number;
   /** Average Eye Aspect Ratio (EAR) */
@@ -221,8 +223,9 @@ export async function detectFaceWithLiveness(
     detected: false,
     wellPositioned: false,
     confidence: 0,
-    guidance: 'Posisikan wajah lurus di dalam bingkai oval',
+    guidance: 'Posisikan wajah lurus di dalam lingkaran',
     yawRatio: 0.5,
+    pitchRatio: 0.46,
     mouthOpenRatio: 0,
     eyeAspectRatio: 0.3,
   };
@@ -260,6 +263,12 @@ export async function detectFaceWithLiveness(
   const jawSpan = Math.max(1, jawRight.x - jawLeft.x);
   const yawRatio = (noseTip.x - jawLeft.x) / jawSpan;
 
+  // 1b. 3D Head Pitch Ratio: nose tip vertical position between eye center and chin (8)
+  const eyeMidY = (pts[36].y + pts[39].y + pts[42].y + pts[45].y) / 4;
+  const chinY = pts[8].y;
+  const faceHeight = Math.max(1, chinY - eyeMidY);
+  const pitchRatio = (noseTip.y - eyeMidY) / faceHeight;
+
   // 2. Mouth Aspect Ratio (MAR): inner lip opening (62-66) & outer lip (51-57) vs mouth width (48-54)
   const mouthWidth = Math.max(1, ptDist(pts[48], pts[54]));
   const innerLipOpen = ptDist(pts[62], pts[66]);
@@ -292,6 +301,7 @@ export async function detectFaceWithLiveness(
     confidence,
     guidance,
     yawRatio,
+    pitchRatio,
     mouthOpenRatio: Math.max(0, mouthOpenRatio),
     eyeAspectRatio,
   };
